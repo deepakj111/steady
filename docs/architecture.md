@@ -43,13 +43,16 @@ every 2 for the digital one.
 | `/steady_imu` | imu-sim | ctl, ai, servo | ring of 1024 + atomic write index |
 | `/steady_truth` | imu-sim | servo-sim only (mode 0600) | ring + atomic index |
 | `/steady_world` | servo-sim | ctl (actuator schedule), tap, cmd | seqlock |
-| `/steady_pred` | steady-ai (owner uid 1001); guard sets `revoked` only after the AI died | ctl, tap | seqlock; every field validated by the reader |
+| `/steady_pred` | steady-ai (group 1001 may write); guard sets `revoked` only after the AI died | ctl, tap | created by steady-ctl, owned by root, mode 0664, size sealed with `shm_ctl(SHMCTL_SEAL)` so the AI cannot shrink it under the loop; seqlock; every field validated by the reader |
 | `/steady_log` | steady-ctl | tap, cmd | ring of 4096 + atomic index |
 | `/steady_events` | everyone (atomic ticket) | tap | per-entry sequence |
 | `/steady_cmd` | steady-cmd (root) | everyone | atomics; mode 0644 |
+| `/steady_guard` | steady-guard (root) | steady-cmd, tap | atomics; mode 0644; the pids of the processes it launched, so "which pid is the AI?" is never answered by the AI |
 
 No reader ever spins or waits on a writer. A seqlock read that collides with
-a write simply returns "no new data this cycle".
+a write simply returns "no new data this cycle". For the AI's slot the loop
+then keeps the last consistent copy, which ages like any other and goes
+stale if the AI never finishes its write.
 
 ## The predictors
 

@@ -64,17 +64,14 @@ int main(int argc, char **argv)
     steady_cmd_t *cmd = steady_shm_map(STEADY_SHM_CMD, sizeof *cmd, 1, 1, 0644);
     steady_events_t *ev = steady_shm_map(STEADY_SHM_EVENTS, sizeof *ev, 1, 1, 0644);
     steady_log_ring_t *cyc_log = steady_shm_map(STEADY_SHM_LOG, sizeof *cyc_log, 1, 1, 0644);
-    /* The AI's slot: created here, handed to the AI's user so it can write it. */
-    steady_pred_slot_t *pred = steady_shm_map(STEADY_SHM_PRED, sizeof *pred, 1, 1, 0644);
+    /* The AI's slot: created and sealed here (only this process may ever change
+     * its size), owned by root, writable by the AI's group. A misbehaving AI
+     * can write nonsense into it, which the loop rejects, but it cannot
+     * truncate it: that would fault the loop on its next read. */
+    steady_pred_slot_t *pred = steady_shm_create_sealed(STEADY_SHM_PRED, sizeof *pred, STEADY_AI_GID, 0664);
     if (!imu || !world || !cmd || !ev || !cyc_log || !pred) {
         perror("steady-ctl: shm (are imu-sim and servo-sim running?)");
         return 1;
-    }
-    int pfd = shm_open(STEADY_SHM_PRED, O_RDWR, 0);
-    if (pfd >= 0) {
-        if (fchown(pfd, STEADY_AI_UID, STEADY_AI_GID) != 0)
-            perror("steady-ctl: fchown AI slot (AI may be unable to publish)");
-        close(pfd);
     }
     cyc_log->magic = STEADY_MAGIC_LOG;
     cyc_log->version = STEADY_SHM_VERSION;
@@ -128,6 +125,8 @@ int main(int argc, char **argv)
     /* ---------- the loop ---------- */
     uint64_t last_k = UINT64_MAX;
     uint8_t last_src = 255;
+    steady_ai_view_t last_view;   /* the AI's last consistent slot, for cycles that catch it mid-write */
+    memset(&last_view, 0, sizeof last_view);
     for (;;) {
         struct _pulse pulse;
         int rcvid = MsgReceive(chid, &pulse, sizeof pulse, NULL);
@@ -164,18 +163,24 @@ int main(int argc, char **argv)
             set.mode = STEADY_MODE_AUTO;   /* no oracle on the target */
         set.extra_delay_samples = (int)(atomic_load_explicit(&cmd->extra_delay_ms, memory_order_relaxed) / 2u);
 
-        /* the AI's slot: one consistent copy or nothing */
+        /* the AI's slot: one consistent copy, never a wait. If the AI is in the
+         * middle of writing it, keep the last consistent copy: it is judged
+         * like any other (it ages, and goes stale if the AI never finishes). */
         steady_pred_slot_t slot;
         steady_ai_view_t view;
         memset(&view, 0, sizeof view);
-        if (steady_seq_read(pred, &slot, sizeof slot, &pred->seq) && slot.magic == STEADY_MAGIC_PRED &&
-            !slot.revoked) {
-            view.present = 1;
-            view.base_k = slot.base_k;
-            view.updates = slot.updates;
-            view.n_h = slot.n_h;
-            memcpy(view.h_ms, slot.h_ms, sizeof view.h_ms);
-            memcpy(view.pred_deg, slot.pred_deg, sizeof view.pred_deg);
+        if (steady_seq_read(pred, &slot, sizeof slot, &pred->seq)) {
+            if (slot.magic == STEADY_MAGIC_PRED && !slot.revoked) {
+                view.present = 1;
+                view.base_k = slot.base_k;
+                view.updates = slot.updates;
+                view.n_h = slot.n_h;
+                memcpy(view.h_ms, slot.h_ms, sizeof view.h_ms);
+                memcpy(view.pred_deg, slot.pred_deg, sizeof view.pred_deg);
+            }
+            last_view = view;
+        } else {
+            view = last_view;
         }
 
         /* the actuator's schedule, from servo-sim */

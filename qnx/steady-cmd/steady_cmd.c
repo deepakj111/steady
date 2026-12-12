@@ -89,12 +89,11 @@ static int print_pid(const char *who)
         return lg ? 0 : 1;
     }
     if (who && !strcmp(who, "ai")) {
-        const steady_pred_slot_t *p = steady_shm_map(STEADY_SHM_PRED, sizeof *p, 0, 0, 0);
-        steady_pred_slot_t s;
-        int ok = 0;
-        for (int i = 0; p && i < 100 && !ok; i++)
-            ok = steady_seq_read(p, &s, sizeof s, (_Atomic uint32_t *)&p->seq);
-        printf("%u\n", ok && !s.revoked ? s.pid : 0u);
+        /* from steady-guard, never from the AI's slot: the AI writes that
+         * itself and could name any process, and the answer is fed to kill -9 */
+        const steady_guard_info_t *g = steady_shm_map(STEADY_SHM_GUARD, sizeof *g, 0, 0, 0);
+        int ok = g && g->magic == STEADY_MAGIC_GUARD;
+        printf("%u\n", ok ? atomic_load(&g->pid[1]) : 0u);
         return ok ? 0 : 1;
     }
     return usage();

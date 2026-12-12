@@ -43,6 +43,7 @@
 static const steady_world_t *g_world;
 static const steady_log_ring_t *g_log;
 static const steady_pred_slot_t *g_pred;
+static const steady_guard_info_t *g_guard;
 static const steady_cmd_t *g_cmd;
 static steady_events_t *g_ev;
 static int g_clients[MAX_CLIENTS];
@@ -117,10 +118,16 @@ static int summary(void)
     memset(&total, 0, sizeof total);
     uint64_t wi = atomic_load(&g_log->write_index), from = wi > 4000 ? wi - 4000 : 0, met = 0, n = 0;
     uint32_t cmax = 0;
+    uint64_t first_k = 0, last_k = 0, skipped = 0;
     steady_cycle_t r;
     for (uint64_t i = from; i < wi; i++) {
         if (!get_cycle(i, &r))
             continue;
+        if (n == 0)
+            first_k = r.k;
+        else if (r.k > last_k + 1)
+            skipped += r.k - last_k - 1;   /* samples the loop never ran for */
+        last_k = r.k;
         steady_hist_add(&wake, r.wake_ns);
         steady_hist_add(&total, r.total_ns);
         if (r.compute_ns > cmax)
@@ -128,8 +135,9 @@ static int summary(void)
         met += r.deadline_met;
         n++;
     }
-    printf("last %llu cycles (%.1f s): deadline met %llu, missed %llu\n", (unsigned long long)n,
-           n * STEADY_DT_S, (unsigned long long)met, (unsigned long long)(n - met));
+    printf("last %llu cycles (%.1f s): deadline met %llu, missed %llu, samples skipped %llu\n",
+           (unsigned long long)n, n ? (double)(last_k - first_k + 1) * STEADY_DT_S : 0.0,
+           (unsigned long long)met, (unsigned long long)(n - met), (unsigned long long)skipped);
     printf("  wake-up delay  p50 %6u us  p99 %6u us  max %6u us\n",
            steady_hist_percentile_ns(&wake, 0.5) / 1000, steady_hist_percentile_ns(&wake, 0.99) / 1000,
            wake.max_ns / 1000);
@@ -300,8 +308,11 @@ int main(int argc, char **argv)
             t.ai_updates = ps.updates;
             t.ai_infer_max_ns = ps.infer_max_ns;
             t.ai_model_id = ps.model_id;
-            t.ai_pid = ps.pid;
         }
+        if (!g_guard)   /* the AI's pid as steady-guard knows it, not as the AI says */
+            g_guard = steady_shm_map(STEADY_SHM_GUARD, sizeof *g_guard, 0, 0, 0);
+        if (g_guard && g_guard->magic == STEADY_MAGIC_GUARD)
+            t.ai_pid = atomic_load(&g_guard->pid[1]);
         t.mode = atomic_load(&g_cmd->mode);
         t.ai_fault = atomic_load(&g_cmd->ai_fault);
         t.extra_delay_ms = atomic_load(&g_cmd->extra_delay_ms);

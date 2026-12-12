@@ -63,6 +63,7 @@ static child_t g_child[2];
 static peer_t g_peer[MAX_PEERS];
 static steady_events_t *g_ev;
 static steady_pred_slot_t *g_pred;
+static steady_guard_info_t *g_info;   /* /steady_guard: who is running, as WE know it */
 static int g_launch = 1;   /* 0: supervise processes started by someone else */
 
 static void event(uint32_t code, int v, int v2, const char *text)
@@ -76,6 +77,20 @@ static child_t *child_by_role(int role)
         if (g_child[i].role == role)
             return &g_child[i];
     return NULL;
+}
+
+/* Publish the supervised pids. steady-cmd (and through it the kill test and
+ * the dashboard's kill button) asks here, never the AI's own slot. */
+static void publish_pids(void)
+{
+    if (!g_info)
+        return;
+    for (int i = 0; i < 2; i++) {
+        const child_t *c = &g_child[i];
+        uint32_t pid = (c->pid > 0 && !c->restart_at_ns && !c->given_up) ? (uint32_t)c->pid : 0u;
+        atomic_store_explicit(&g_info->pid[i], pid, memory_order_relaxed);
+        atomic_store_explicit(&g_info->restarts[i], c->restarts_total, memory_order_relaxed);
+    }
 }
 
 static pid_t launch(child_t *c)
@@ -101,6 +116,7 @@ static pid_t launch(child_t *c)
         event(c->restarts_total ? STEADY_EV_PROC_RESTART : STEADY_EV_START, c->role, (int)pid, t);
         fprintf(stderr, "steady-guard: %s\n", t);
     }
+    publish_pids();
     return pid;
 }
 
@@ -139,10 +155,12 @@ static void on_death(int role, pid_t pid, const char *how)
         snprintf(t, sizeof t, "%s crash loop: not restarting", c->name);
         event(STEADY_EV_PROC_DIED, role, -1, t);
         fprintf(stderr, "steady-guard: %s\n", t);
+        publish_pids();
         return;
     }
     int ms = role == STEADY_ROLE_AI ? RESTART_AI_MS : RESTART_CTL_MS;
     c->restart_at_ns = now + (int64_t)ms * 1000000LL + 1;
+    publish_pids();
 }
 
 static void housekeeping(void)
@@ -175,6 +193,7 @@ static void housekeeping(void)
             launch(c);
         }
     }
+    publish_pids();
 }
 
 int main(int argc, char **argv)
@@ -195,6 +214,12 @@ int main(int argc, char **argv)
     snprintf(g_child[1].prio_arg, sizeof g_child[1].prio_arg, "%d", STEADY_PRIO_AI);
 
     g_ev = steady_shm_map(STEADY_SHM_EVENTS, sizeof *g_ev, 1, 1, 0644);
+    g_info = steady_shm_map(STEADY_SHM_GUARD, sizeof *g_info, 1, 1, 0644);
+    if (g_info) {
+        memset(g_info, 0, sizeof *g_info);
+        g_info->magic = STEADY_MAGIC_GUARD;
+        g_info->version = STEADY_SHM_VERSION;
+    }
     for (int i = 0; i < MAX_PEERS; i++)
         g_peer[i].scoid = -1;
 
@@ -261,16 +286,24 @@ int main(int argc, char **argv)
             continue;
         }
         if (msg.type == STEADY_MSG_TYPE && msg.hello.subtype == 1) {
+            /* trust the kernel's pid, not the message: when we launched the
+             * children, a hello counts only from the child we started for
+             * that role (an AI cannot claim to be the loop) */
+            child_t *c = child_by_role(msg.hello.role);
+            if (!c || (g_launch && c->pid != (pid_t)info.pid)) {
+                MsgError(rcvid, EPERM);
+                continue;
+            }
             int placed = 0;
             for (int i = 0; i < MAX_PEERS && !placed; i++)
                 if (g_peer[i].scoid < 0) {
                     g_peer[i] = (peer_t){ info.scoid, msg.hello.role, (pid_t)info.pid };
                     placed = 1;
                 }
-            /* trust the kernel's pid, not the one in the message */
-            child_t *c = child_by_role(msg.hello.role);
-            if (c && c->pid == 0 && !g_launch)
+            if (!g_launch && c->pid == 0) {
                 c->pid = (pid_t)info.pid;
+                publish_pids();
+            }
             MsgReply(rcvid, placed ? EOK : ENOSPC, NULL, 0);
             continue;
         }

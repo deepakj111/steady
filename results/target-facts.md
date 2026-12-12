@@ -21,9 +21,16 @@ Real runs only (docs/qemu-setup.md, step 5). Every number in the README's
 
 ## Isolation (`tests/isolation-test.sh`): 3 of 3 passed
 
+The first check covers two attempts: opening the servo, and resizing the
+AI's own slot. The second was added after an attack on the target as uid
+1001 (`ftruncate` of `/steady_pred` to 0 bytes) crashed steady-ctl. Since
+the slot is sealed with `shm_ctl(SHMCTL_SEAL)`, the same attack returns
+`Invalid argument` and the loop keeps running.
+
 | check | result |
 |---|---|
 | steady-ai cannot open /dev/servo0 | `open(/dev/servo0) refused: Permission denied` |
+| steady-ai cannot resize its slot (sealed) | `resize of /steady_pred refused: Invalid argument` |
 | uid 1001 cannot change settings | `steady-cmd: cannot open /steady_cmd for writing: Permission denied` |
 | running steady-ai has uid 1001 | `pidin user`: uid, euid, suid, gid all 1001 (`user1` on the stock image) |
 

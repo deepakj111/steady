@@ -67,6 +67,37 @@ uint32_t steady_tick_ns(void)
     return cp.nsec;
 }
 
+void *steady_shm_create_sealed(const char *name, size_t size, gid_t gid, mode_t mode)
+{
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int fd = shm_open(name, O_RDWR | O_CREAT, mode);
+        if (fd < 0)
+            return NULL;
+        struct stat st;
+        if (fstat(fd, &st) != 0) {
+            close(fd);
+            return NULL;
+        }
+        if (st.st_size == 0 && st.st_uid == geteuid()) {   /* new: size it and seal it */
+            if (shm_ctl(fd, SHMCTL_ANON | SHMCTL_SEAL, 0, size) != 0 || fchown(fd, 0, gid) != 0 ||
+                fchmod(fd, mode) != 0) {
+                close(fd);
+                shm_unlink(name);
+                return NULL;
+            }
+        } else if (st.st_uid != 0 || (size_t)st.st_size < size) {   /* not ours: replace it */
+            close(fd);
+            shm_unlink(name);
+            continue;
+        }
+        void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        close(fd);
+        return p == MAP_FAILED ? NULL : p;
+    }
+    errno = EEXIST;
+    return NULL;
+}
+
 void *steady_shm_map(const char *name, size_t size, int create, int writable, mode_t mode)
 {
     int oflag = (writable ? O_RDWR : O_RDONLY) | (create ? O_CREAT : 0);

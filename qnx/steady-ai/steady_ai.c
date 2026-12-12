@@ -31,8 +31,10 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/neutrino.h>
 #include <sys/procmgr.h>
+#include <sys/stat.h>
 
 #include "../lib/steady_qnx.h"
 #include "../../common/steady_shm.h"
@@ -112,15 +114,35 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    if (try_servo) {   /* isolation demo */
+    if (try_servo) {   /* isolation demo: what could a misbehaving AI do? */
+        int failed = 0;
         int fd = open(STEADY_DEV_SERVO, O_WRONLY);
         if (fd >= 0) {
             printf("steady-ai (uid %d): opened %s - ISOLATION FAILED\n", (int)getuid(), STEADY_DEV_SERVO);
             close(fd);
-            return 1;
+            failed = 1;
+        } else {
+            printf("steady-ai (uid %d): open(%s) refused: %s\n", (int)getuid(), STEADY_DEV_SERVO, strerror(errno));
         }
-        printf("steady-ai (uid %d): open(%s) refused: %s\n", (int)getuid(), STEADY_DEV_SERVO, strerror(errno));
-        return 0;
+        /* The AI may write its slot. May it resize it? Shrinking it would
+         * fault the loop's next read, so try a harmless GROW instead: the seal
+         * (shm_ctl SHMCTL_SEAL, set by steady-ctl) must refuse both. */
+        int sfd = shm_open(STEADY_SHM_PRED, O_RDWR, 0);
+        if (sfd < 0) {
+            printf("steady-ai (uid %d): %s not open for writing (%s): run with the demo started\n",
+                   (int)getuid(), STEADY_SHM_PRED, strerror(errno));
+        } else {
+            struct stat st;
+            if (fstat(sfd, &st) == 0 && ftruncate(sfd, st.st_size + 65536) == 0) {
+                printf("steady-ai (uid %d): resized %s - ISOLATION FAILED\n", (int)getuid(), STEADY_SHM_PRED);
+                failed = 1;
+            } else {
+                printf("steady-ai (uid %d): resize of %s refused: %s\n", (int)getuid(), STEADY_SHM_PRED,
+                       strerror(errno));
+            }
+            close(sfd);
+        }
+        return failed;
     }
 
     steady_frontend_t fe;

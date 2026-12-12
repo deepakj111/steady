@@ -56,6 +56,12 @@ uint32_t steady_tick_ns(void);                     /* ClockPeriod() */
 
 /* Map a shared-memory object. create: O_CREAT + ftruncate to size.
  * Returns NULL on failure (errno set). */
+/* Create (or reuse) a shared-memory object whose size only its creator may
+ * change (shm_ctl SHMCTL_SEAL), owned by root:gid with the given mode.
+ * Used for the AI's slot: the AI may write it but can never shrink it under
+ * the loop's feet. An existing object is reused only if root owns it and it
+ * has the right size; anything else is unlinked and made again. */
+void *steady_shm_create_sealed(const char *name, size_t size, gid_t gid, mode_t mode);
 void *steady_shm_map(const char *name, size_t size, int create, int writable, mode_t mode);
 /* Same, but retries for up to timeout_ms (start-up only, never in a loop). */
 void *steady_shm_wait(const char *name, size_t size, int writable, int timeout_ms);

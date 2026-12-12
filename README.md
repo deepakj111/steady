@@ -4,20 +4,88 @@
 predicts the tremor; the real-time OS makes sure a wrong, late or dead AI can
 never move the spoon.**
 
-There is no hardware. Steady runs on QNX 8.0 in QEMU. Recorded wrist motion
-plays the part of the patient's hand, a simulated two-axis servo plays the
-spoon handle, and a "soup test" counts the spills. Recorded hand-tremor
-datasets are open, while tremor spoons are expensive. This lets anyone
-reproduce the whole system, from sensor to servo, on a laptop.
+![The Steady dashboard, fed live by the QNX 8.0 target](docs/img/dashboard-qnx.png)
 
-> Not a medical device. A research and teaching prototype.
+*Live from the QNX 8.0 target in QEMU. Top left: the same hand tremor applied
+to an ordinary spoon (orange) and to Steady (blue). Just before this
+screenshot the AI was told to output wild values. The loop rejected them
+within one 2 ms cycle, the WFLC filter took over, and the AI was let back in
+when it recovered (Events, bottom left). The Steady spill count did not move:
+its 11 spills all happened in the first 30 s after start-up.*
 
-- Licence: Apache-2.0 ([LICENSE](LICENSE)); data credits in [NOTICE](NOTICE)
-- Built for: **QNX SDP 8.0**, target **x86_64 (QEMU, image made with `mkqnximage`)**,
-  toolchain **`qcc -Vgcc_ntox86_64`** (also builds for `aarch64le`)
-- Video: ⟨link⟩ · Codelab: [codelab/](codelab/)
+- **Category:** Robotics & Medical
+- **Built for:** QNX SDP 8.0, target **x86_64 QEMU image made with `mkqnximage`**,
+  toolchain **`qcc -Vgcc_ntox86_64`** (also builds clean for `aarch64le`)
+- **Licence:** Apache-2.0 ([LICENSE](LICENSE)); data credits in [NOTICE](NOTICE)
+- **Video:** ⟨link⟩ · **Codelab:** [codelab/](codelab/) · **Every measured
+  number:** [results/target-facts.md](results/target-facts.md)
 
----
+## In 30 seconds
+
+- **The problem.** A tremor shakes the spoon, and the soup ends up on the
+  table. Hand tremor is one of the most common movement disorders.
+- **What Steady does.** A gyroscope in the handle measures the hand 500 times
+  a second. A two-axis servo tilts the bowl the other way, so the soup stays
+  level while the hand shakes.
+- **The hard part.** A servo is always tens of milliseconds behind, so the
+  spoon has to *predict* the tremor that far ahead. A small neural network
+  predicts it much better than classic filters. But an AI can be wrong, late,
+  or crash, and this one is holding food near someone's face.
+- **The QNX answer.** Split the system in two. A small, boring loop at
+  priority 60 owns the servo and must answer within 2 ms, every time. The AI
+  is an unprivileged process at priority 20 that can only *offer* a
+  prediction. Every 2 ms the loop checks the offer and falls back to a
+  classic filter in the same cycle if it is missing, late, wrong or worse.
+  QNX enforces the split, not good intentions: the servo is a root-only
+  device, the AI has no abilities, and the kernel reports the instant a
+  process dies.
+
+**Measured on the QNX 8.0 target** (QEMU, KVM, 4 vCPUs; how and raw data:
+[results/target-facts.md](results/target-facts.md))
+
+| What was tested | Result |
+|---|---|
+| Tremor removed, synthetic strong-tremor clip | **93–94%**; in each timing run the soup spilled 80–435 times without Steady and **0** times with it |
+| Servo command sent within 2 ms of each sample | **0 missed in 59 999 cycles**, idle and with a 90% CPU hog on every CPU |
+| Wake-up delay, 99th percentile | 30–190 µs |
+| Same hog, loop demoted below it (priority 30) | 1 971 samples skipped in 10 s: priority, not spare CPU, keeps it on time |
+| `kill -9` the AI, 10 times | back within 1 s each time; the classic filter covered the gap |
+| `kill -9` the control loop, 10 times | the spoon never held a stale command: watchdog centred it, or a new loop was commanding within 50 ms |
+| The AI's process tries to open the servo, change settings, or resize its shared slot | all refused by the OS |
+
+> Not a medical device. A research and teaching prototype. There is no
+> hardware: recorded or synthetic wrist motion plays the patient's hand, a
+> simulated servo plays the spoon handle, and a "soup test" counts spills.
+> That lets anyone reproduce the whole system, sensor to servo, on a laptop.
+
+## Who it is for, and why a real-time OS
+
+**People.** Over 8.5 million people had Parkinson's disease in 2019, and
+tremor is one of its common symptoms
+([WHO](https://www.who.int/news-room/fact-sheets/detail/parkinson-disease)).
+Essential tremor, the most common adult movement disorder, affects about
+0.9% of people of all ages and 4.6% of those aged 65 and over (Louis &
+Ferreira, *Movement Disorders* 2010, a meta-analysis of 28 population
+studies). Eating unaided is one of the daily tasks tremor takes away first.
+
+**Why real-time, and why QNX.** A tremor spoon is a medical device, and its
+software is held to IEC 62304. QNX already serves this market: its safety
+products are pre-certified to IEC 62304 Class C
+([QNX, medical devices](https://qnx.software/en/industries/medical-devices)).
+Steady's design keeps the part that has to be certified small. The loop that
+owns the servo is under 1 000 lines of C with no heap and no I/O. The AI,
+which nobody can fully verify, stays outside that boundary as an
+unprivileged process the loop can ignore at any time. And the timing result
+above is the whole argument for a real-time OS: the same program under the
+same load is on time at priority 60 and loses 40% of its samples at 30.
+
+**Beyond spoons.** The pattern is general: *a learned model proposes, a
+small real-time loop decides, and the OS keeps them apart*. Powered
+prostheses, rehabilitation exoskeletons and hand-held surgical tools all
+want an AI in the loop and cannot let it be the last word. Moving Steady to
+hardware means replacing two simulator processes with drivers that offer
+the same `/dev/imu0` and `/dev/servo0`; the loop, the AI and the supervisor
+do not change.
 
 ## Why this needs a real-time OS
 
@@ -88,8 +156,9 @@ Details: [docs/architecture.md](docs/architecture.md).
 | `ChannelCreate(_NTO_CHF_FIXED_PRIORITY \| _NTO_CHF_PRIVATE)`, `MsgReceive` | `qnx/steady-ctl/steady_ctl.c` → `main` | the loop keeps its own priority, whoever wakes it |
 | Priority inheritance through `devctl` | `steady_ctl.c` → `main` (send); `servo_sim.c` → `io_devctl` | servo-sim (59) runs at 60 while it serves the loop |
 | `SCHED_FIFO` / `SCHED_RR`, `pthread_setschedparam` | `qnx/lib/steady_qnx.c` → `steady_set_prio` | 61 / 60 / 59 / 50 / 20 / 10; `steady-cmd prio` lowers the loop live, for the demo |
-| `name_attach`, `name_open`, `_PULSE_CODE_DISCONNECT`, `ConnectDetach` | `qnx/steady-guard/steady_guard.c` → `main`, `on_death`; `steady_qnx.c` → `steady_guard_hello` | the kernel reports a death immediately, even after `kill -9`; no heartbeat or timeout |
+| `name_attach`, `name_open`, `_PULSE_CODE_DISCONNECT`, `ConnectDetach` | `qnx/steady-guard/steady_guard.c` → `main`, `on_death`; `steady_qnx.c` → `steady_guard_hello` | the kernel reports a death immediately, even after `kill -9`; no heartbeat or timeout. A hello counts only from the pid the guard launched for that role, and the guard publishes those pids in `/steady_guard` |
 | `procmgr_ability` (deny all, lock), `setuid`/`setgid`/`setgroups` | `qnx/steady-ai/steady_ai.c` → `drop_privileges`; `steady_guard.c` → `launch` | the AI cannot open the servo or change anything; `steady-ai -t` proves it |
+| `shm_ctl(SHMCTL_ANON \| SHMCTL_SEAL)`, root-owned shm with group write | `qnx/lib/steady_qnx.c` → `steady_shm_create_sealed`; `steady_ctl.c` → `main` | the AI may write its prediction slot but can never resize it under the loop; `steady-ai -t` tries and is refused |
 | POSIX shared memory (`shm_open`, `/dev/shmem`), seqlocks, C11 atomics | `common/steady_shm.h`, `common/steady_sync.h`; all programs | lock-free rings and slots; a reader never blocks a writer |
 | `mlockall`, stack pre-faulting | `steady_qnx.c` → `steady_lock_memory` | no page faults inside a cycle |
 | `ClockCycles`, `SYSPAGE_ENTRY(qtime)->cycles_per_sec`, `ClockPeriod` | `steady_qnx.c` → `steady_cycles_to_ns`, `steady_tick_ns`; `steady_ctl.c` → `main` | per-cycle compute time in CPU cycles |
@@ -172,9 +241,12 @@ Faults, 10 rounds of `kill -9` each:
 - **Control loop killed:** back within 1 s every time, and the spoon never
   held a stale command: the servo's 50 ms watchdog centred it in 7 rounds,
   and in 3 the new loop was commanding again before the watchdog was needed.
-- **Isolation:** the AI runs as uid 1001 with every ability dropped; its
-  attempt to open `/dev/servo0` is refused (`Permission denied`), and uid
-  1001 cannot change settings.
+- **Isolation:** the AI runs as uid 1001 with every ability dropped. Its
+  attempt to open `/dev/servo0` is refused (`Permission denied`), uid 1001
+  cannot change settings, and the AI cannot resize the slot it writes:
+  `steady-ctl` seals it with `shm_ctl(SHMCTL_SEAL)`, so only the loop could
+  ever change its size (an earlier version let a misbehaving AI shrink it and
+  crash the loop; the isolation test now checks this).
 
 QEMU nested inside WSL2 is not bare metal, so the absolute latencies are
 those of this VM, not of real hardware.
@@ -200,10 +272,11 @@ or WSL2. Step by step, including KVM in WSL2: [docs/qemu-setup.md](docs/qemu-set
 ```bash
 source ~/qnx800/qnxsdp-env.sh
 make qnx                                   # qcc -Vgcc_ntox86_64 → build/qnx-x86_64/bin/
-mkdir -p ~/steady-vm && cd ~/steady-vm
-mkqnximage --type=qemu --arch=x86_64 --ssh-ident=$HOME/.ssh/id_ed25519.pub --build --run=-h
+mkdir -p ~/steady-vm && cd ~/steady-vm     # one-time network setup first: docs/qemu-setup.md, step 3
+mkqnximage --type=qemu --arch=x86_64 --cpu=4 --ram=1G --ssh-ident=$HOME/.ssh/id_ed25519.pub --noprompt --build
+setsid nohup mkqnximage --run=-h > run.log 2>&1 < /dev/null &   # boots the VM in the background
 IP=$(mkqnximage --getip)
-cd -  && TARGET=$IP sh target/deploy.sh    # binaries, clips and scripts → /data/steady
+cd - && TARGET=$IP sh target/deploy.sh     # back in the repo: binaries, clips, scripts → /data/steady
 ssh root@$IP sh /data/steady/run-demo.sh
 python3 host/bridge/bridge.py --target $IP # dashboard at http://127.0.0.1:8080
 ```
@@ -214,7 +287,8 @@ On the target:
 pidin -p steady-ctl                        # priority 60f, state RECEIVE between samples
 cat /dev/imu0                              # the sensor, as text, 20 lines/s
 /data/steady/bin/steady-cmd status
-/data/steady/bin/steady-ai -t              # the AI tries to open the servo: refused
+uname -a                                   # QNX noname 8.0.0 ... x86pc x86_64
+/data/steady/bin/steady-ai -t              # the AI tries to open the servo and resize its slot: refused
 sh /data/steady/tests/kill-test.sh 10      # kill -9 the AI and the loop, 10 times each
 sh /data/steady/tests/timing-runs.sh       # idle, CPU hog, AI hog, loop demoted
 sh /data/steady/tests/isolation-test.sh
@@ -242,8 +316,10 @@ make test          # the parity test checks C and Python give the same numbers
 - **The AI never saw a real patient.** It was trained on synthetic tremor to
   keep the repository free of NC-SA data. Training on real patients, or
   adapting to each user, is the obvious next step.
-- **QEMU timing is not hardware timing.** On a Raspberry Pi 4 (`make qnx
-  ARCH=aarch64le`) the same tests give hardware numbers.
+- **QEMU timing is not hardware timing.** The numbers above are from a VM
+  nested inside WSL2, so host scheduling shows up as rare late cycles. The
+  code builds for `aarch64le` (`make qnx ARCH=aarch64le`), but it has not
+  been run on real hardware yet, so there are no hardware numbers.
 - Not a medical device; no clinical claims.
 
 ## Repository

@@ -27,6 +27,7 @@
 #define STEADY_MAGIC_LOG    0x534C4F47u
 #define STEADY_MAGIC_EVENTS 0x53455654u
 #define STEADY_MAGIC_CMD    0x53434D44u
+#define STEADY_MAGIC_GUARD  0x53475244u
 
 /* ------------------------------------------------------------------ */
 /* Predictor sources and fallback reasons                              */
@@ -223,6 +224,17 @@ typedef struct {
     _Atomic uint32_t ticket;
     steady_event_t e[STEADY_EVENTS_RING];
 } steady_events_t;
+
+/* ------------------------------------------------------------------ */
+/* /steady_guard: written only by steady-guard (root, 0644)            */
+/* The authority on "which pid is the AI": never the AI's own slot,    */
+/* which the AI could fill with any pid it liked.                      */
+/* ------------------------------------------------------------------ */
+typedef struct {
+    uint32_t magic, version;
+    _Atomic uint32_t pid[2];         /* [0] steady-ctl, [1] steady-ai; 0 = not running */
+    _Atomic uint32_t restarts[2];
+} steady_guard_info_t;
 
 /* ------------------------------------------------------------------ */
 /* /steady_cmd: operator settings, written only by root via steady-cmd */

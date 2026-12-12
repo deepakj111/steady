@@ -131,17 +131,57 @@ process opens what it needs *before* this line and never gets anything
 afterwards. Run `/data/steady/bin/steady-ai -t`: it drops to uid 1001 and
 tries to open the servo, and the open fails.
 
+Dropping privileges is not the whole story. The AI still *writes* one
+thing: its prediction slot in shared memory. If the AI owned that object, it
+could `ftruncate` it to zero bytes, and the loop's next read of the mapping
+would fault and kill the loop. (We shipped exactly this bug, and found it by
+attacking our own system on the target.) QNX has a direct fix, in
+`qnx/lib/steady_qnx.c` → `steady_shm_create_sealed`:
+
+```c
+shm_ctl(fd, SHMCTL_ANON | SHMCTL_SEAL, 0, size);   /* only the creator may change the layout */
+fchown(fd, 0, STEADY_AI_GID);                      /* root owns it, the AI's group may write */
+fchmod(fd, 0664);
+```
+
+`steady-ai -t` now also tries to grow its slot, and gets `Invalid argument`.
+
 Then the supervisor (`qnx/steady-guard/steady_guard.c`). It
 `name_attach`es "steady-guard". Each process it watches `name_open`s it, says
 hello and keeps the connection. When the process dies, even by `kill -9`,
 the kernel sends the guard `_PULSE_CODE_DISCONNECT`. No heartbeat, no
-timeout.
+timeout. The guard also publishes the pids it launched in `/steady_guard`
+(root-owned, read-only to everyone else), and `steady-cmd pid ai` reads them
+there. It must not ask the AI's own slot: the AI writes that and could name
+any process, and the answer is fed to `kill -9` as root.
 
 ```bash
 kill -9 $(/data/steady/bin/steady-cmd pid ai)   # loop falls back to WFLC this cycle
-kill -9 $(/data/steady/bin/steady-cmd pid ctl)  # spoon centred by the watchdog, loop restarted
+kill -9 $(/data/steady/bin/steady-cmd pid ctl)  # new loop within 50 ms, or the watchdog centres the spoon
 sh /data/steady/tests/kill-test.sh 10
 ```
+
+## Pitfalls we hit on the real target
+
+Things that worked on paper and broke on QNX 8.0, so you don't have to find
+them yourself:
+
+- **Stale pulses at start-up.** `steady-ctl` subscribed to the sensor
+  first, then spent 2.5 s on set-up (memory locking, model load) while
+  sample pulses queued on its channel. It then handled 150 queued pulses in a
+  row, each with no new sample, and logged them all as missed deadlines.
+  Fix: subscribe *last*, and skip any pulse whose sample was already handled
+  (`qnx/steady-ctl/steady_ctl.c` → `main`).
+- **A deploy that locked out the AI.** `mktemp -d` makes a 0700 folder, and
+  `tar` copied that mode onto `/data/steady`. Root could run everything, but
+  uid 1001 could not even enter the folder, so the AI exited at once in a
+  crash loop. Fix in `target/deploy.sh`: `chmod 755` the staging folder and
+  `chown -R 0:0` on the target. `steady-guard` now prints *why* a child
+  failed to start.
+- **A test that was too strict.** The kill test expected the watchdog to
+  trip every time the loop was killed. On QNX the supervisor often restarts
+  the loop in under 50 ms, before the watchdog is needed. Both outcomes are
+  safe; the test now accepts either.
 
 ## What next
 

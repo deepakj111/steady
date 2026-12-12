@@ -67,6 +67,7 @@
 #define STEADY_SHM_LOG            "/steady_log"      /* per-cycle records from ctl */
 #define STEADY_SHM_EVENTS         "/steady_events"   /* event list */
 #define STEADY_SHM_CMD            "/steady_cmd"      /* operator settings */
+#define STEADY_SHM_GUARD          "/steady_guard"    /* pids of the supervised processes */
 #define STEADY_GUARD_NAME         "steady-guard"
 #define STEADY_TELEMETRY_PORT     7400
 

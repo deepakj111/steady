@@ -150,7 +150,7 @@ td, th { border-bottom: 1px solid var(--grid); padding: 3px 10px; text-align: le
       <div>wake-up p50 / p99<b id="t-p">-</b></div>
       <div>wake-up max (1 s)<b id="t-max">-</b></div>
       <div>sample → servo max<b id="t-tot">-</b></div>
-      <div>cycles / missed<b id="t-miss">-</b></div>
+      <div>deadlines missed, last 10 s / total<b id="t-miss">-</b></div>
     </div>
   </section>
 
@@ -381,7 +381,12 @@ function updateNumbers(t) {
   $("t-p").textContent = sim ? "n/a" : `${fmtUs(t.wake_p50_us)} / ${fmtUs(t.wake_p99_us)}`;
   $("t-max").textContent = sim ? "n/a" : fmtUs(t.wake_max_us);
   $("t-tot").textContent = sim ? "n/a" : fmtUs(t.total_max_us);
-  $("t-miss").textContent = `${t.cycles} / ${t.misses}`;
+  /* misses in a sliding 10 s window: what is happening now, next to the all-time count */
+  const now = performance.now();
+  S.missHist = (S.missHist || []).filter(([ts]) => now - ts <= 10000);
+  S.missHist.push([now, t.misses]);
+  const recent = Math.max(0, t.misses - S.missHist[0][1]);
+  $("t-miss").textContent = `${recent} / ${t.misses}`;
   S.clip = t.clip_index; $("clip-n").textContent = t.clip_index;
   for (const [act, val] of [["mode", ["auto", "none", "wflc", "ai", "nopred"][t.mode]],
                             ["ai", ["normal", "wild", "frozen", "late", "nan", "hog"][t.ai_fault]],

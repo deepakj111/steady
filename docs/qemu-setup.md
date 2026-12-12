@@ -18,8 +18,9 @@ the Linux side.
 2. **QEMU and tools**, then the Python packages, **from the `steady` folder**
    (that is where `requirements.txt` is):
    ```bash
-   sudo apt install qemu-system-x86 make gcc python3-pip openssh-client cpu-checker
-   cd ~/qnx-global-hackathon/steady
+   sudo apt install qemu-system-x86 make gcc python3-pip openssh-client cpu-checker git
+   git clone https://github.com/deepakj111/steady ~/steady
+   cd ~/steady
    python3 -m pip install -r requirements.txt
    ```
    On Ubuntu's own Python, pip may refuse with "externally-managed-environment".
@@ -41,7 +42,7 @@ the Linux side.
 ## 2. Build Steady for QNX
 
 ```bash
-cd ~/qnx-global-hackathon/steady
+cd ~/steady                  # your clone of this repository
 source ~/qnx800/qnxsdp-env.sh
 make qnx                     # → build/qnx-x86_64/bin/ (8 programs)
 make test                    # host tests, no QNX needed
@@ -82,7 +83,7 @@ is fine for a lab VM and nowhere else. steady-ai runs as uid 1001, which is
 ## 4. Deploy and run
 
 ```bash
-cd ~/qnx-global-hackathon/steady            # or wherever the repo is
+cd ~/steady                                 # your clone of this repository
 TARGET=$IP sh target/deploy.sh              # tar over ssh → /data/steady
 ssh root@$IP sh /data/steady/run-demo.sh
 python3 host/bridge/bridge.py --target $IP  # dashboard: http://127.0.0.1:8080
