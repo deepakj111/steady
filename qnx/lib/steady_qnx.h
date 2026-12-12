@@ -54,18 +54,29 @@ uint64_t steady_cycles(void);                      /* ClockCycles() */
 uint64_t steady_cycles_to_ns(uint64_t cycles);
 uint32_t steady_tick_ns(void);                     /* ClockPeriod() */
 
-/* Map a shared-memory object. create: O_CREAT + ftruncate to size.
- * Returns NULL on failure (errno set). */
 /* Create (or reuse) a shared-memory object whose size only its creator may
  * change (shm_ctl SHMCTL_SEAL), owned by root:gid with the given mode.
  * Used for the AI's slot: the AI may write it but can never shrink it under
  * the loop's feet. An existing object is reused only if root owns it and it
  * has the right size; anything else is unlinked and made again. */
 void *steady_shm_create_sealed(const char *name, size_t size, gid_t gid, mode_t mode);
+/* Map a shared-memory object that root owns. create: make it (O_EXCL) or
+ * reuse root's; an object anyone else made is removed, never used.
+ * Without create, an object not owned by root is refused (EPERM).
+ * Returns NULL on failure (errno set). */
 void *steady_shm_map(const char *name, size_t size, int create, int writable, mode_t mode);
 /* Same, but retries for up to timeout_ms (start-up only, never in a loop). */
 void *steady_shm_wait(const char *name, size_t size, int writable, int timeout_ms);
 int steady_open_wait(const char *path, int flags, int timeout_ms);
+
+/* The CPU the control loop runs on (the last one), and pinning the calling
+ * thread to a CPU (returns errno). A real-time loop owns a core: the priority
+ * demo then puts a runaway thread on that same core. */
+int steady_loop_cpu(void);
+int steady_pin_to_cpu(int cpu);
+/* Run the calling thread on every CPU except this one (the loop's): the AI,
+ * the supervisor and telemetry keep off the loop's core. */
+int steady_keep_off_cpu(int cpu);
 
 /* Connect to steady-guard and say hello; returns the coid or -1. */
 int steady_guard_hello(int role);

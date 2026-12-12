@@ -10,7 +10,14 @@ download yourself (host/data/download_pads.py). It is NOT redistributed here:
   Warnecke, T. (2024). PADS - Parkinsons Disease Smartwatch dataset
   (version 1.0.0). PhysioNet. RRID:SCR_007345. https://doi.org/10.13026/m0w9-zx22
   Licence: Creative Commons Attribution-NonCommercial-ShareAlike 4.0
-  International Public License.
+  International Public License, https://creativecommons.org/licenses/by-nc-sa/4.0/
+
+  How it was used: only for non-commercial evaluation of this research
+  prototype. The results in the README come from the first 60 subject IDs
+  (host/data/download_pads.py --subjects 60): 240 wrist recordings, 68 of
+  them with at least 0.3 degrees of tremor. No PADS data, converted clip,
+  per-recording results file or PADS-trained model is in this repository;
+  the README quotes summary statistics and a few individual results.
 
   Original publication: Varghese, J., Brenner, A., Fujarski, M., van Alen, C.M.,
   Plagwitz, L., & Warnecke, T. (2024). Machine Learning in the Parkinson's

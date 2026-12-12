@@ -19,7 +19,7 @@
 #include <stdatomic.h>
 #include "steady_config.h"
 
-#define STEADY_SHM_VERSION 1u
+#define STEADY_SHM_VERSION 2u   /* 2: due-time sensor stamps, guard-owned AI pid, whole-run score */
 #define STEADY_MAGIC_IMU    0x53494D55u /* "SIMU" */
 #define STEADY_MAGIC_TRUTH  0x53545254u
 #define STEADY_MAGIC_WORLD  0x53574C44u
@@ -98,10 +98,15 @@ enum steady_role { STEADY_ROLE_CTL = 1, STEADY_ROLE_AI = 2, STEADY_ROLE_GUARD = 
 
 typedef struct {
     uint64_t k;               /* sample index */
-    int64_t t_ns;             /* CLOCK_MONOTONIC when stamped */
+    int64_t t_ns;             /* CLOCK_MONOTONIC instant the sample was DUE: its slot
+                               * on the 2 ms timer grid, as a real sensor's data-ready
+                               * line would fire. Every delay downstream, including
+                               * imu-sim's own lateness, is measured from here. */
     float gyro_dps[STEADY_AXES];
     uint32_t clip_id;
     uint32_t flags;
+    uint32_t late_ns;         /* how late imu-sim itself ran for this sample */
+    uint32_t reserved;
 } steady_imu_sample_t;
 
 typedef struct {
@@ -151,6 +156,8 @@ typedef struct {
     uint64_t cmds;
     uint64_t last_cmd_k;
     char clip_label[32];
+    float reduction_total;            /* the same, over everything since the counters were reset */
+    uint32_t reserved;
 } steady_world_t;
 
 /* ------------------------------------------------------------------ */
@@ -166,12 +173,13 @@ typedef struct {
     uint32_t n_h;
     float h_ms[STEADY_AI_NH];
     float pred_deg[STEADY_AXES][STEADY_AI_NH];
-    uint32_t pid;
+    uint32_t pid;             /* the writer's pid: the loop uses the slot only while
+                               * this matches the AI pid steady-guard publishes */
     uint32_t updates;
     uint32_t fault;           /* echo of the injected fault, for the dashboard */
     uint32_t infer_ns;        /* last inference time */
     uint32_t infer_max_ns;
-    uint32_t revoked;         /* set by steady-guard the moment the AI dies */
+    uint32_t reserved;
 } steady_pred_slot_t;
 
 /* ------------------------------------------------------------------ */
@@ -228,7 +236,10 @@ typedef struct {
 /* ------------------------------------------------------------------ */
 /* /steady_guard: written only by steady-guard (root, 0644)            */
 /* The authority on "which pid is the AI": never the AI's own slot,    */
-/* which the AI could fill with any pid it liked.                      */
+/* which the AI could fill with any pid it liked. pid[1] drops to 0    */
+/* the moment the AI dies, and the loop stops using the slot at once:  */
+/* the guard never writes the AI's slot (two writers would break its   */
+/* seqlock).                                                           */
 /* ------------------------------------------------------------------ */
 typedef struct {
     uint32_t magic, version;

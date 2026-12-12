@@ -3,9 +3,11 @@
  * dead: the control loop never waits for it and judges every output.
  *
  * Priority 20, SCHED_RR, below everything that keeps the spoon safe.
- * Runs as uid/gid 1001 (steady-guard drops privileges before exec) and
- * then denies itself every procmgr ability and locks that in. It cannot
- * open /dev/servo0 (root, 0600); run `steady-ai -t` to see the refusal.
+ * Runs as its own uid/gid 1101 (steady-guard drops privileges before exec)
+ * and then denies itself every procmgr ability and locks that in. It cannot
+ * open /dev/servo0 (root, 0600), resize its slot, write the settings, or
+ * climb above priority 63 (the whole safety chain runs at 70..101):
+ * run `steady-ai -t` to see each refusal.
  *
  * Driven by the sensor, not by the loop: it subscribes to /dev/imu0 for
  * every 4th sample (125 Hz), runs its own copy of the front end, and every
@@ -19,7 +21,7 @@
  *   frozen - repeats old numbers     -> frozen detector rejects it
  *   late   - publishes 30 ms late    -> staleness check rejects it
  *   nan    - outputs NaN             -> NaN check rejects it
- *   hog    - burns CPU at its prio   -> the loop at 60 does not notice
+ *   hog    - burns CPU at its prio   -> the loop at 100 does not notice
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -27,6 +29,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
+#include <grp.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -45,7 +48,8 @@
 static int drop_privileges(void)
 {
     if (getuid() == 0 || geteuid() == 0) {   /* in case we were not started by steady-guard */
-        if (setgid(STEADY_AI_GID) != 0 || setuid(STEADY_AI_UID) != 0)
+        gid_t g = STEADY_AI_GID;   /* exactly what steady-guard does: no root groups left */
+        if (setgroups(1, &g) != 0 || setgid(STEADY_AI_GID) != 0 || setuid(STEADY_AI_UID) != 0)
             return -1;
     }
     /* deny every ability, as root or not, and lock the denial in */
@@ -81,7 +85,16 @@ int main(int argc, char **argv)
     int imu_fd = -1, chid = -1, self = -1;
     steady_imu_subscribe_t sub;
     memset(&sub, 0, sizeof sub);
-    int err = steady_set_prio(prio, SCHED_RR);   /* below 63: allowed for any user */
+    int err;
+    /* The loop owns its core: keep off it, from the first instruction (our
+     * start-up - exec, locking memory, rebuilding context - is the heaviest
+     * thing the AI does). */
+    err = steady_keep_off_cpu(steady_loop_cpu());
+    if (err)
+        fprintf(stderr, "steady-ai: runmask: %s\n", strerror(err));
+    /* steady-guard already set our priority before exec. Any priority up to
+     * 63 is open to every process; the safety chain sits above that. */
+    err = steady_set_prio(prio, SCHED_RR);
     if (err)
         fprintf(stderr, "steady-ai: priority %d: %s\n", prio, strerror(err));
     if (!try_servo) {
@@ -142,6 +155,27 @@ int main(int argc, char **argv)
             }
             close(sfd);
         }
+        /* May it climb above the loop? Up to 63 is open to every process, so
+         * the whole safety chain runs above 63; 64 needs an ability we denied. */
+        err = steady_set_prio(STEADY_PRIO_UNPRIV_MAX + 1, SCHED_FIFO);
+        if (err == EOK) {
+            printf("steady-ai (uid %d): raised itself to priority %d - ISOLATION FAILED\n", (int)getuid(),
+                   STEADY_PRIO_UNPRIV_MAX + 1);
+            failed = 1;
+        } else {
+            printf("steady-ai (uid %d): raise to priority %d refused: %s (loop runs at %d)\n", (int)getuid(),
+                   STEADY_PRIO_UNPRIV_MAX + 1, strerror(err), STEADY_PRIO_CTL);
+        }
+        /* May it change the operator settings (mode, loop priority, faults)? */
+        int cfd = shm_open(STEADY_SHM_CMD, O_RDWR, 0);
+        if (cfd >= 0) {
+            printf("steady-ai (uid %d): opened %s for writing - ISOLATION FAILED\n", (int)getuid(), STEADY_SHM_CMD);
+            close(cfd);
+            failed = 1;
+        } else {
+            printf("steady-ai (uid %d): write access to %s refused: %s\n", (int)getuid(), STEADY_SHM_CMD,
+                   strerror(errno));
+        }
         return failed;
     }
 
@@ -168,6 +202,12 @@ int main(int argc, char **argv)
     fprintf(stderr, "steady-ai: model %s (0x%08x), uid %d, priority %d, context %s\n",
             steady_ai_model_name(), steady_ai_model_id(), (int)getuid(), prio,
             steady_ai_input_ready(&in) ? "rebuilt from history" : "filling");
+
+    /* If an earlier AI died mid-write, the slot's sequence count is odd and
+     * every read would see "busy". We are its only writer now: make it even. */
+    uint32_t s0 = atomic_load_explicit(&slot->seq, memory_order_relaxed);
+    if (s0 & 1u)
+        atomic_store_explicit(&slot->seq, s0 + 1u, memory_order_release);
 
     uint32_t updates = 0, infer_max = 0;
     float frozen[STEADY_AXES][STEADY_AI_NH];
@@ -251,7 +291,6 @@ int main(int argc, char **argv)
         slot->fault = fault;
         slot->infer_ns = ns;
         slot->infer_max_ns = infer_max;
-        slot->revoked = 0;
         steady_seq_write_end(&slot->seq);
     }
 }

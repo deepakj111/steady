@@ -35,7 +35,8 @@ typedef struct {
     uint64_t cmds;
     int safe;
     uint32_t watchdog_trips, late_cmds;
-    double p_trem, p_res;    /* running mean squares, about 4 s */
+    double p_trem, p_res;    /* running mean squares, about 4 s (the live dashboard) */
+    double sum_trem, sum_res; /* totals since the last counter reset (evaluation) */
     uint64_t k, steps_since_reset;
     uint32_t spills_plain_base, spills_steady_base;
     float hand[STEADY_AXES], bowl[STEADY_AXES];
@@ -51,6 +52,7 @@ int steady_world_step(steady_sim_world_t *w, uint64_t k,
                       const float hand_deg[STEADY_AXES], const float tremor_deg[STEADY_AXES]);
 /* Copy state into the shared-memory record (caller handles the seqlock). */
 void steady_world_export(const steady_sim_world_t *w, steady_world_t *out);
-float steady_world_reduction(const steady_sim_world_t *w);
+float steady_world_reduction(const steady_sim_world_t *w);         /* last ~4 s */
+float steady_world_reduction_total(const steady_sim_world_t *w);   /* since the last reset */
 
 #endif

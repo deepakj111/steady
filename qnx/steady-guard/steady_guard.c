@@ -1,7 +1,8 @@
 /*
  * steady-guard - starts and supervises steady-ctl and steady-ai.
  *
- * Priority 50: above the AI, below everything on the safety path.
+ * Priority 70: above anything an unprivileged process can reach (63), below
+ * the sensor, the loop and the servo.
  *
  * It publishes the name "steady-guard" (name_attach). Each supervised
  * process opens it and says hello with its role, then keeps the connection
@@ -10,9 +11,11 @@
  * _PULSE_CODE_DISCONNECT pulse at once. No polling, no heartbeat timeout.
  *
  * On a death it:
- *   - steady-ai:  revokes the AI slot first (steady-ctl falls back to the
- *                 WFLC in the next 2 ms cycle), then restarts the AI after
- *                 RESTART_AI_MS as uid/gid 1001 (fork, setgid, setuid, exec);
+ *   - steady-ai:  first clears the AI's pid in /steady_guard, so steady-ctl
+ *                 stops using the AI's slot in its next 2 ms cycle (the
+ *                 guard never writes the slot itself), then restarts the AI
+ *                 after RESTART_AI_MS with its own uid/gid (fork, setgroups,
+ *                 setgid, setuid, exec);
  *   - steady-ctl: restarts it at once as root (meanwhile servo-sim's
  *                 watchdog has centred the spoon).
  * More than MAX_RESTARTS within WINDOW_S seconds: it stops restarting that
@@ -30,6 +33,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/dispatch.h>
+#include <sys/mman.h>
 #include <sys/neutrino.h>
 #include <sys/wait.h>
 
@@ -62,7 +66,6 @@ typedef struct { int scoid; int role; pid_t pid; } peer_t;
 static child_t g_child[2];
 static peer_t g_peer[MAX_PEERS];
 static steady_events_t *g_ev;
-static steady_pred_slot_t *g_pred;
 static steady_guard_info_t *g_info;   /* /steady_guard: who is running, as WE know it */
 static int g_launch = 1;   /* 0: supervise processes started by someone else */
 
@@ -97,6 +100,8 @@ static pid_t launch(child_t *c)
 {
     pid_t pid = fork();
     if (pid == 0) {
+        /* the child's priority is set here, by the guard, before exec */
+        steady_set_prio(atoi(c->prio_arg), c->as_ai_user ? SCHED_RR : SCHED_FIFO);
         if (c->as_ai_user) {
             gid_t g = STEADY_AI_GID;
             if (setgroups(1, &g) != 0 || setgid(STEADY_AI_GID) != 0 || setuid(STEADY_AI_UID) != 0) {
@@ -120,13 +125,12 @@ static pid_t launch(child_t *c)
     return pid;
 }
 
-static void revoke_ai_slot(void)
+/* The AI is gone: from now on the loop ignores whatever is in its slot. */
+static void withdraw_ai(pid_t pid)
 {
-    if (!g_pred)
-        return;
-    steady_seq_write_begin(&g_pred->seq);
-    g_pred->revoked = 1;
-    steady_seq_write_end(&g_pred->seq);
+    uint32_t expect = (uint32_t)pid;
+    if (g_info)
+        atomic_compare_exchange_strong(&g_info->pid[1], &expect, 0u);
 }
 
 /* A supervised process is gone (disconnect pulse or reaped). */
@@ -134,7 +138,7 @@ static void on_death(int role, pid_t pid, const char *how)
 {
     child_t *c = child_by_role(role);
     if (role == STEADY_ROLE_AI)
-        revoke_ai_slot();   /* first: the loop stops reading the AI this cycle */
+        withdraw_ai(pid);   /* first: the loop stops using the AI this cycle */
     if (c && (c->pid != pid || c->restart_at_ns))
         return;             /* already handled (pulse and reap both report it) */
     char t[48];
@@ -205,6 +209,7 @@ int main(int argc, char **argv)
         else if (opt == 'n') g_launch = 0;
         else { fprintf(stderr, "usage: steady-guard [-b bindir] [-n (supervise only)]\n"); return 2; }
     }
+    steady_keep_off_cpu(steady_loop_cpu());   /* the loop owns its core (steady-ctl pins itself there) */
     static char ctl_path[256], ai_path[256];
     snprintf(ctl_path, sizeof ctl_path, "%s/steady-ctl", bindir);
     snprintf(ai_path, sizeof ai_path, "%s/steady-ai", bindir);
@@ -246,7 +251,14 @@ int main(int argc, char **argv)
         launch(&g_child[0]);
         /* the AI needs the slot that steady-ctl creates: give it a moment */
         usleep(300000);
-        g_pred = steady_shm_wait(STEADY_SHM_PRED, sizeof *g_pred, 1, 3000);
+        for (int t = 0; t < 3000; t += 50) {
+            int fd = shm_open(STEADY_SHM_PRED, O_RDONLY, 0);
+            if (fd >= 0) {
+                close(fd);
+                break;
+            }
+            usleep(50000);
+        }
         launch(&g_child[1]);
     }
 
@@ -271,8 +283,6 @@ int main(int argc, char **argv)
                     }
                 ConnectDetach(scoid);   /* release the server connection */
             } else if (msg.pulse.code == STEADY_PULSE_TIMER) {
-                if (!g_pred)
-                    g_pred = steady_shm_map(STEADY_SHM_PRED, sizeof *g_pred, 0, 1, 0);
                 housekeeping();
             }
             continue;
@@ -285,7 +295,7 @@ int main(int argc, char **argv)
             MsgError(rcvid, ENOSYS);
             continue;
         }
-        if (msg.type == STEADY_MSG_TYPE && msg.hello.subtype == 1) {
+        if (msg.type == STEADY_MSG_TYPE && info.msglen >= (_Ssize64t)sizeof msg.hello && msg.hello.subtype == 1) {
             /* trust the kernel's pid, not the message: when we launched the
              * children, a hello counts only from the child we started for
              * that role (an AI cannot claim to be the loop) */

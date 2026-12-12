@@ -2,16 +2,17 @@
  * servo-sim - the two-axis servo in the spoon handle, and the physical
  * world around it, as a QNX resource manager at /dev/servo0.
  *
- * Priority 59, SCHED_FIFO. While it serves steady-ctl's devctl() it runs
- * at steady-ctl's priority (60): QNX priority inheritance, so nothing
- * between 59 and 60 can delay a servo command.
+ * Priority 99, SCHED_FIFO (above 63: out of any unprivileged process's
+ * reach). While it serves steady-ctl's devctl() it runs at steady-ctl's
+ * priority (100): QNX priority inheritance, so nothing
+ * between 99 and 100 can delay a servo command.
  *
- * /dev/servo0 is owned by root with mode 0600. steady-ai runs as uid 1001
+ * /dev/servo0 is owned by root with mode 0600. steady-ai runs as uid 1101
  * with its abilities dropped, so open() fails for it: only the control
  * loop can move the spoon. Commands are also accepted only on a file
  * descriptor opened for writing.
  *
- * Each IMU sample k (its own registered pulse, priority 59) advances the
+ * Each IMU sample k (its own registered pulse, priority 99) advances the
  * world to step k-1: steady-ctl had one full period to deliver the command
  * for that step. Then it publishes /steady_world for the loop and the
  * dashboard.
@@ -185,7 +186,7 @@ int main(void)
         return 1;
     }
 
-    /* subscribe to the sensor: every sample, priority 59 */
+    /* subscribe to the sensor: every sample, at our own priority */
     int sample_code = pulse_attach(dpp, MSG_FLAG_ALLOC_PULSE, 0, on_sample, NULL);
     int timer_code = pulse_attach(dpp, MSG_FLAG_ALLOC_PULSE, 0, on_timer, NULL);
     int coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);

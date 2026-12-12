@@ -7,7 +7,9 @@ so the published numbers come from the code that runs on QNX.
 
 Writes results/eval_<name>.csv and prints medians and the worst person.
 Predictors: none (ordinary spoon), nopred (cancel what you see, no look-ahead),
-wflc, ai (forced, still guarded), auto (what Steady ships).
+wflc (forced, no gate), wflcgate (Steady with no AI at all: the WFLC behind the
+same referee and do-no-harm gate), ai (forced, still guarded), auto (what
+Steady ships). Comparing auto with wflcgate shows what the AI itself adds.
 
 SPDX-License-Identifier: Apache-2.0
 """
@@ -26,14 +28,16 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 SIM = Path(os.environ.get("STEADY_HOSTSIM", ROOT / "build" / "host" / "steady-hostsim"))
-MODES = ["none", "nopred", "wflc", "ai", "auto"]
+MODES = ["none", "nopred", "wflc", "wflcgate", "ai", "auto"]
 
 
 def run(clip: Path, mode: str, profile: str, seconds: int) -> dict:
-    out = subprocess.run([str(SIM), "--clip", str(clip), "--mode", mode, "--profile", profile,
+    extra = ["--mode", "auto", "--no-ai"] if mode == "wflcgate" else ["--mode", mode]
+    out = subprocess.run([str(SIM), "--clip", str(clip), *extra, "--profile", profile,
                           "--seconds", str(seconds), "--json"], check=True, capture_output=True, text=True)
     r = json.loads(out.stdout)
     r["file"] = clip.name
+    r["mode"] = mode   # wflcgate runs as "auto" without an AI: keep our name
     return r
 
 
@@ -42,7 +46,9 @@ def main() -> int:
     ap.add_argument("--clips", type=Path, required=True)
     ap.add_argument("--part", default=None, help="train/val/test from split.json")
     ap.add_argument("--profiles", nargs="+", default=["hobby", "digital"])
-    ap.add_argument("--seconds", type=int, default=20)
+    ap.add_argument("--seconds", type=int, default=0,
+                    help="scored seconds after a 3 s warm-up; 0 (default) = one pass over each clip, "
+                         "never looping it")
     ap.add_argument("--min-rms", type=float, default=0.0, help="skip clips with less tremor (deg)")
     ap.add_argument("--name", default=None)
     ap.add_argument("--modes", nargs="+", default=MODES, choices=MODES)

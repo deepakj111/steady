@@ -5,6 +5,8 @@
     python3 host/analysis/timing_report.py results/rec/A.csv results/rec/B.csv ... \
         --out results/timing
 
+(.csv.gz works too: the committed recordings are results/target-rec/*.csv.gz.)
+
 Writes <out>.md (a table: per run, cycles, deadline misses, wake-up delay
 percentiles, compute time, sample-to-servo time) and <out>.png (wake-up
 delay distribution per run, log count). Numbers are what the target
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import gzip
 import sys
 from pathlib import Path
 
@@ -23,7 +26,8 @@ import numpy as np
 
 
 def load(path: Path) -> dict[str, np.ndarray]:
-    with open(path, newline="") as f:
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", newline="") as f:
         rows = [r for r in csv.reader(line for line in f if not line.startswith("#"))]
     head, body = rows[0], rows[1:]
     cols = {h: np.array([float(r[i]) for r in body if len(r) == len(head)]) for i, h in enumerate(head)}
@@ -58,7 +62,7 @@ def main() -> int:
     ap.add_argument("csv", nargs="+", type=Path)
     ap.add_argument("--out", type=Path, default=Path("results/timing"))
     args = ap.parse_args()
-    runs = [(p.stem, load(p)) for p in args.csv]
+    runs = [(p.name.split(".")[0], load(p)) for p in args.csv]
     stats = [summarise(n, c) for n, c in runs]
 
     keys = ["run", "cycles", "missed", "skipped_samples", "wake_p50_us", "wake_p99_us", "wake_p999_us",

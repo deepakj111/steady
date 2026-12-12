@@ -2,9 +2,11 @@
  * steady-ctl - the hard real-time control loop. The only process allowed
  * to move the spoon.
  *
- * Priority 60, SCHED_FIFO, on a channel created with _NTO_CHF_FIXED_PRIORITY
- * so its priority is its own (operator-changeable for the priority demo),
- * not the priority of whatever pulse woke it.
+ * Priority 100, SCHED_FIFO: above 63, the most any unprivileged process
+ * (the AI included) can give itself. Pinned to the last CPU, which it owns.
+ * Its channel is created with _NTO_CHF_FIXED_PRIORITY so its priority is
+ * its own (operator-lowerable for the priority demo), not the priority of
+ * whatever pulse woke it.
  *
  * Per 2 ms sample, driven by imu-sim's data-ready pulse:
  *   MsgReceive (the only wait)  ->  read the newest gyro sample (shm ring)
@@ -16,11 +18,15 @@
  * slow, wrong, frozen, hogging the CPU or dead: the loop reads a slot, judges
  * it, and falls back to the WFLC in the same cycle.
  *
- * In the loop: no heap, no printf, no file or network I/O, bounded loops,
- * every input range-checked, every output clamped.
+ * In the loop: no heap, no stdio, no file or network I/O (the one devctl to
+ * the servo is the loop's output), bounded loops, every input range-checked,
+ * every output clamped. The only formatting is a short snprintf when the
+ * predictor changes, for the event list.
  *
  * If it dies: servo-sim's watchdog centres the spoon within 50 ms and
- * steady-guard restarts it (the kernel tells the guard at once).
+ * steady-guard restarts it (the kernel tells the guard at once). If the
+ * sensor goes quiet for 100 ms, it re-subscribes, and exits (so the guard
+ * restarts it) if that fails: alive but deaf is never an option.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -42,6 +48,7 @@
 #include "../../core/ctl.h"
 
 #define MAX_CATCH_UP 16   /* bounded: at most this many missed samples are integrated */
+#define QUIET_NS 100000000LL   /* no sample for 100 ms: re-subscribe */
 
 static steady_ctl_t g_ctl;   /* static: no large stack frame in the loop */
 
@@ -69,6 +76,11 @@ int main(int argc, char **argv)
      * can write nonsense into it, which the loop rejects, but it cannot
      * truncate it: that would fault the loop on its next read. */
     steady_pred_slot_t *pred = steady_shm_create_sealed(STEADY_SHM_PRED, sizeof *pred, STEADY_AI_GID, 0664);
+    /* who the AI is, according to steady-guard (root): the slot is used only
+     * while its writer is that process */
+    const steady_guard_info_t *guard = steady_shm_wait(STEADY_SHM_GUARD, sizeof *guard, 0, 2000);
+    if (!guard)
+        fprintf(stderr, "steady-ctl: no /steady_guard: the AI will be ignored\n");
     if (!imu || !world || !cmd || !ev || !cyc_log || !pred) {
         perror("steady-ctl: shm (are imu-sim and servo-sim running?)");
         return 1;
@@ -110,6 +122,10 @@ int main(int argc, char **argv)
     int err = steady_set_prio(prio, SCHED_FIFO);
     if (err)
         fprintf(stderr, "steady-ctl: priority %d: %s\n", prio, strerror(err));
+    int cpu = steady_loop_cpu();
+    err = steady_pin_to_cpu(cpu);
+    if (err)
+        fprintf(stderr, "steady-ctl: cannot pin to CPU %d: %s (continuing)\n", cpu, strerror(err));
     /* subscribe last: slow start-up work above must not queue up sample pulses */
     sub.decimation = 1;
     err = devctl(imu_fd, DCMD_STEADY_IMU_SUBSCRIBE, &sub, sizeof sub, NULL);
@@ -120,7 +136,9 @@ int main(int argc, char **argv)
     atomic_store(&cmd->ctl_prio, (uint32_t)prio);
     uint32_t prio_now = (uint32_t)prio;
     post(ev, STEADY_EV_START, prio, getpid(), 0, "steady-ctl started");
-    fprintf(stderr, "steady-ctl: running at priority %d, period %lld ns\n", prio, (long long)STEADY_PERIOD_NS);
+    fprintf(stderr, "steady-ctl: running at priority %d on CPU %d, period %lld ns\n", prio, cpu,
+            (long long)STEADY_PERIOD_NS);
+    const uint64_t quiet = QUIET_NS;
 
     /* ---------- the loop ---------- */
     uint64_t last_k = UINT64_MAX;
@@ -129,9 +147,18 @@ int main(int argc, char **argv)
     memset(&last_view, 0, sizeof last_view);
     for (;;) {
         struct _pulse pulse;
+        TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &quiet, NULL);
         int rcvid = MsgReceive(chid, &pulse, sizeof pulse, NULL);
         if (rcvid > 0) {   /* nobody should send to a private channel */
             MsgError(rcvid, ENOSYS);
+            continue;
+        }
+        if (rcvid < 0 && errno == ETIMEDOUT) {
+            /* the sensor went quiet (imu-sim dropped us, or died): ask again,
+             * and if that fails, exit so steady-guard starts a fresh loop */
+            post(ev, STEADY_EV_DEADLINE_MISS, 0, 0, last_k, "steady-ctl: no samples for 100 ms");
+            if (devctl(imu_fd, DCMD_STEADY_IMU_SUBSCRIBE, &sub, sizeof sub, NULL) != EOK)
+                return 3;
             continue;
         }
         if (rcvid < 0 || pulse.code != STEADY_PULSE_SAMPLE)
@@ -152,7 +179,7 @@ int main(int argc, char **argv)
 
         /* operator settings: plain loads, no waiting */
         uint32_t want_prio = atomic_load_explicit(&cmd->ctl_prio, memory_order_relaxed);
-        if (want_prio != prio_now && want_prio >= 1 && want_prio <= 63) {
+        if (want_prio != prio_now && want_prio >= 1 && want_prio <= STEADY_PRIO_CTL_MAX) {
             steady_set_prio((int)want_prio, SCHED_FIFO);
             prio_now = want_prio;
         }
@@ -169,19 +196,23 @@ int main(int argc, char **argv)
         steady_pred_slot_t slot;
         steady_ai_view_t view;
         memset(&view, 0, sizeof view);
+        uint32_t ai_pid = guard ? atomic_load_explicit(&guard->pid[1], memory_order_relaxed) : 0u;
         if (steady_seq_read(pred, &slot, sizeof slot, &pred->seq)) {
-            if (slot.magic == STEADY_MAGIC_PRED && !slot.revoked) {
+            if (slot.magic == STEADY_MAGIC_PRED) {
                 view.present = 1;
                 view.base_k = slot.base_k;
                 view.updates = slot.updates;
                 view.n_h = slot.n_h;
                 memcpy(view.h_ms, slot.h_ms, sizeof view.h_ms);
                 memcpy(view.pred_deg, slot.pred_deg, sizeof view.pred_deg);
+                view.writer = slot.pid;
             }
             last_view = view;
         } else {
             view = last_view;
         }
+        if (ai_pid == 0 || view.writer != ai_pid)
+            view.present = 0;   /* the AI died, or someone else wrote the slot */
 
         /* the actuator's schedule, from servo-sim */
         steady_world_t w;

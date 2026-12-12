@@ -98,16 +98,53 @@ void *steady_shm_create_sealed(const char *name, size_t size, gid_t gid, mode_t 
     return NULL;
 }
 
+/* Only root-owned objects are trusted. /dev/shmem is world-writable (with
+ * the sticky bit), so anyone could create "/steady_cmd" before Steady
+ * starts: a reader that took such an object would obey settings, samples or
+ * sizes chosen by whoever made it. */
+static int shm_trusted(int fd, size_t size)
+{
+    struct stat st;
+    return fstat(fd, &st) == 0 && st.st_uid == 0 && (size_t)st.st_size >= size;
+}
+
 void *steady_shm_map(const char *name, size_t size, int create, int writable, mode_t mode)
 {
-    int oflag = (writable ? O_RDWR : O_RDONLY) | (create ? O_CREAT : 0);
-    int fd = shm_open(name, oflag, mode);
-    if (fd < 0)
-        return NULL;
+    int fd = -1;
     if (create) {
-        struct stat st;
-        if (fstat(fd, &st) != 0 || ((size_t)st.st_size < size && ftruncate(fd, (off_t)size) != 0)) {
+        /* Create it ourselves (O_EXCL) or reuse one that root made. A
+         * squatter's object is removed and the race retried a few times;
+         * if we still cannot own it, fail closed. */
+        for (int attempt = 0; attempt < 4 && fd < 0; attempt++) {
+            fd = shm_open(name, O_RDWR | O_CREAT | O_EXCL, mode);
+            if (fd >= 0) {
+                if (fchmod(fd, mode) != 0 || ftruncate(fd, (off_t)size) != 0) {
+                    close(fd);
+                    shm_unlink(name);
+                    return NULL;
+                }
+                break;
+            }
+            if (errno != EEXIST)
+                return NULL;
+            fd = shm_open(name, O_RDWR, 0);
+            if (fd >= 0 && !shm_trusted(fd, size)) {
+                close(fd);
+                fd = -1;
+                shm_unlink(name);   /* not ours: remove it and try again */
+            }
+        }
+        if (fd < 0) {
+            errno = EEXIST;
+            return NULL;
+        }
+    } else {
+        fd = shm_open(name, writable ? O_RDWR : O_RDONLY, 0);
+        if (fd < 0)
+            return NULL;
+        if (!shm_trusted(fd, size)) {
             close(fd);
+            errno = EPERM;
             return NULL;
         }
     }
@@ -121,8 +158,7 @@ void *steady_shm_wait(const char *name, size_t size, int writable, int timeout_m
     for (int t = 0; t <= timeout_ms; t += 50) {
         int fd = shm_open(name, writable ? O_RDWR : O_RDONLY, 0);
         if (fd >= 0) {
-            struct stat st;
-            int ok = fstat(fd, &st) == 0 && (size_t)st.st_size >= size;
+            int ok = shm_trusted(fd, size);
             close(fd);
             if (ok)
                 return steady_shm_map(name, size, 0, writable, 0);
@@ -131,6 +167,32 @@ void *steady_shm_wait(const char *name, size_t size, int writable, int timeout_m
     }
     errno = ETIMEDOUT;
     return NULL;
+}
+
+int steady_loop_cpu(void)
+{
+    int n = _syspage_ptr->num_cpu;
+    return n > 1 ? n - 1 : 0;
+}
+
+int steady_pin_to_cpu(int cpu)
+{
+    if (cpu < 0 || cpu >= 32)
+        return EINVAL;
+    if (ThreadCtl(_NTO_TCTL_RUNMASK, (void *)(uintptr_t)(1u << cpu)) == -1)
+        return errno;
+    return EOK;
+}
+
+int steady_keep_off_cpu(int cpu)
+{
+    const int n = _syspage_ptr->num_cpu;
+    if (n <= 1 || n > 32 || cpu < 0 || cpu >= n)
+        return EOK;   /* one CPU: nothing to keep off */
+    const unsigned all = n == 32 ? ~0u : (1u << n) - 1u;
+    if (ThreadCtl(_NTO_TCTL_RUNMASK, (void *)(uintptr_t)(all & ~(1u << cpu))) == -1)
+        return errno;
+    return EOK;
 }
 
 int steady_open_wait(const char *path, int flags, int timeout_ms)

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include <dirent.h>
+#include <math.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -56,6 +57,7 @@ typedef struct {
     int mode, profile, seconds, delay_ms, fault, json, kill_every_s;
     uint64_t seed;
     float noise;
+    int no_ai;   /* baseline: the same loop and gate, with no AI at all */
 } batch_opts_t;
 
 static void run_batch(const steady_clip_t *clip, const batch_opts_t *o, steady_world_t *w_out,
@@ -65,8 +67,13 @@ static void run_batch(const steady_clip_t *clip, const batch_opts_t *o, steady_w
     s->set.mode = o->mode;
     s->set.extra_delay_samples = o->delay_ms / 2;
     s->ai_fault = o->fault;
+    if (o->no_ai)
+        s->ai_enabled = 0;
     const int warm = 3 * STEADY_RATE_HZ;
-    const int total = o->seconds * STEADY_RATE_HZ + warm;
+    /* seconds 0: one pass over the clip, no looping (the evaluation protocol:
+     * a looped clip would be scored on data the filters have already seen,
+     * across an artificial seam) */
+    const int total = o->seconds > 0 ? o->seconds * STEADY_RATE_HZ + warm : (int)clip->n;
     for (int i = 0; i < total; i++) {
         if (i == warm) {
             steady_world_reset_counters(&s->world);
@@ -87,14 +94,16 @@ static void print_batch(const steady_clip_t *clip, const batch_opts_t *o, const 
     for (int i = 0; i < 6; i++)
         n += (double)s->src_count[i];
     double min = w->minutes > 0 ? w->minutes : 1e-9;
+    double steps = s->world.steps_since_reset ? (double)s->world.steps_since_reset : 1.0;
     if (o->json) {
         printf("{\"clip\":\"%s\",\"mode\":\"%s\",\"profile\":\"%s\",\"delay_ms\":%d,\"ai_fault\":\"%s\","
-               "\"model\":\"%s\",\"seconds\":%d,\"reduction\":%.4f,\"rms_tremor\":%.4f,\"rms_residual\":%.4f,"
+               "\"model\":\"%s\",\"seconds\":%.2f,\"reduction\":%.4f,\"reduction_4s\":%.4f,"
+               "\"rms_tremor\":%.4f,\"rms_residual\":%.4f,"
                "\"spills_plain\":%u,\"spills_steady\":%u,\"spm_plain\":%.2f,\"spm_steady\":%.2f,"
                "\"share_ai\":%.4f,\"share_wflc\":%.4f,\"switches\":%llu,\"ai_restarts\":%u}\n",
                clip->label, mode_names[o->mode], STEADY_ACT_PROFILES[o->profile].name, o->delay_ms,
-               fault_names[o->fault], steady_ai_model_name(), o->seconds, w->reduction, w->rms_tremor_deg,
-               w->rms_residual_deg, w->spills_plain, w->spills_steady, w->spills_plain / min,
+               fault_names[o->fault], steady_ai_model_name(), min * 60.0, steady_world_reduction_total(&s->world),
+               w->reduction, sqrt(s->world.sum_trem / steps), sqrt(s->world.sum_res / steps), w->spills_plain, w->spills_steady, w->spills_plain / min,
                w->spills_steady / min, n ? s->src_count[STEADY_SRC_AI] / n : 0.0,
                n ? s->src_count[STEADY_SRC_WFLC] / n : 0.0, (unsigned long long)s->switches,
                s->ai_restarts);
@@ -102,7 +111,7 @@ static void print_batch(const steady_clip_t *clip, const batch_opts_t *o, const 
         printf("clip %-32s mode %-6s profile %-7s delay %2d ms: reduction %5.1f%%  "
                "spills/min plain %6.1f steady %6.1f  AI share %4.1f%%\n",
                clip->label, mode_names[o->mode], STEADY_ACT_PROFILES[o->profile].name, o->delay_ms,
-               100.0 * w->reduction, w->spills_plain / min, w->spills_steady / min,
+               100.0 * steady_world_reduction_total(&s->world), w->spills_plain / min, w->spills_steady / min,
                n ? 100.0 * s->src_count[STEADY_SRC_AI] / n : 0.0);
     }
 }
@@ -388,7 +397,7 @@ static void usage(void)
     fprintf(stderr,
             "usage: steady-hostsim --clip FILE [--mode auto|none|wflc|ai|nopred|oracle]\n"
             "         [--profile hobby|digital] [--seconds N] [--delay-ms D] [--seed S]\n"
-            "         [--ai-fault normal|wild|frozen|late|nan] [--kill-ai-every S] [--json]\n"
+            "         [--ai-fault normal|wild|frozen|late|nan] [--kill-ai-every S] [--no-ai] [--json]\n"
             "       steady-hostsim --clip FILE --sweep\n"
             "       steady-hostsim --clip FILE --dump-ai OUT.csv\n"
             "       steady-hostsim --serve [PORT] --clips DIR\n");
@@ -397,7 +406,7 @@ static void usage(void)
 int main(int argc, char **argv)
 {
     const char *clip_path = NULL, *clips_dir = NULL, *dump = NULL;
-    batch_opts_t o = { STEADY_MODE_AUTO, STEADY_ACT_HOBBY, 30, 0, 0, 0, 0, 42, 0.5f };
+    batch_opts_t o = { STEADY_MODE_AUTO, STEADY_ACT_HOBBY, 30, 0, 0, 0, 0, 42, 0.5f, 0 };
     int sweep = 0, port = -1;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
@@ -412,6 +421,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--ai-fault") && v) { o.fault = lookup(v, fault_names, 6); i++; }
         else if (!strcmp(a, "--kill-ai-every") && v) { o.kill_every_s = atoi(v); i++; }
         else if (!strcmp(a, "--json")) o.json = 1;
+        else if (!strcmp(a, "--no-ai")) o.no_ai = 1;
         else if (!strcmp(a, "--sweep")) sweep = 1;
         else if (!strcmp(a, "--dump-ai") && v) { dump = v; i++; }
         else if (!strcmp(a, "--serve")) {
@@ -419,7 +429,7 @@ int main(int argc, char **argv)
             if (v && v[0] != '-') { port = atoi(v); i++; }
         } else { usage(); return 2; }
     }
-    if (o.mode < 0 || o.profile < 0 || o.fault < 0 || o.seconds <= 0) {
+    if (o.mode < 0 || o.profile < 0 || o.fault < 0 || o.seconds < 0) {
         usage();
         return 2;
     }
@@ -462,8 +472,9 @@ int main(int argc, char **argv)
                 q.delay_ms = d;
                 run_batch(&clip, &q, &w, &s);
                 double min = w.minutes > 0 ? w.minutes : 1e-9;
-                printf("%d,%s,%.4f,%.4f,%.2f,%.2f\n", d, mode_names[q.mode], w.reduction,
-                       1.0 - w.reduction, w.spills_plain / min, w.spills_steady / min);
+                double red = steady_world_reduction_total(&s.world);
+                printf("%d,%s,%.4f,%.4f,%.2f,%.2f\n", d, mode_names[q.mode], red, 1.0 - red,
+                       w.spills_plain / min, w.spills_steady / min);
             }
         return 0;
     }

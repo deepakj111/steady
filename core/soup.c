@@ -34,10 +34,14 @@ int steady_soup_step(steady_soup_t *s, const float rel_deg[STEADY_AXES])
             spilled = 1;
         }
     } else {
+        /* a brief dip back inside the margin does not stop the pouring: only
+         * a real return (REARM samples inside) does. Otherwise a bowl swinging
+         * fast past the rim would count as one spill however long it swung. */
         s->above = 0;
-        s->pour = 0;
-        if (++s->below >= STEADY_SOUP_REARM)
+        if (++s->below >= STEADY_SOUP_REARM) {
             s->armed = 1;
+            s->pour = 0;
+        }
     }
     return spilled;
 }

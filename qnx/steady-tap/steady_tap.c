@@ -10,7 +10,8 @@
  * Also:
  *   - fault capture: when a process dies, the watchdog trips or the loop
  *     enters the safe state, the last 2 s of control cycles are written to
- *     /data/steady/faults/fault-NNN.csv (from the in-memory log ring);
+ *     /data/steady/faults/fault-NNN.csv (from the in-memory log ring; the
+ *     newest 32 are kept);
  *   - recording: `steady-cmd record start NAME` writes every cycle to
  *     /data/steady/rec/NAME.csv until `steady-cmd record stop`;
  *   - `steady-tap -s` prints a one-shot timing summary and exits.
@@ -88,12 +89,14 @@ static int get_cycle(uint64_t i, steady_cycle_t *out)
     return wi - i <= STEADY_LOG_RING - 16 && out->k != 0;
 }
 
+#define FAULT_KEEP 32   /* the newest 32 captures (~3.5 MB); older ones are overwritten */
+
 static void save_fault(const char *why)
 {
     static int n;
     char path[128];
     mkdir(DATA_DIR "/faults", 0755);
-    snprintf(path, sizeof path, DATA_DIR "/faults/fault-%03d.csv", n++);
+    snprintf(path, sizeof path, DATA_DIR "/faults/fault-%03d.csv", n++ % FAULT_KEEP);
     FILE *f = fopen(path, "w");
     if (!f)
         return;
@@ -147,6 +150,23 @@ static int summary(void)
     printf("  compute max %u us (budget %lld us); all-time cycles %llu, misses %llu\n", cmax / 1000,
            (long long)STEADY_CTL_BUDGET_NS / 1000, (unsigned long long)atomic_load(&g_log->cycles),
            (unsigned long long)atomic_load(&g_log->misses));
+    /* the first hop: how late imu-sim itself ran (already inside every number
+     * above, since samples are stamped when they were due), over its 2 s ring */
+    const steady_imu_ring_t *imu = steady_shm_map(STEADY_SHM_IMU, sizeof *imu, 0, 0, 0);
+    if (imu) {
+        uint64_t iw = atomic_load(&imu->write_index), lo = iw > 1000 ? iw - 1000 : 0;
+        uint32_t lmax = 0, over = 0;
+        for (uint64_t i = lo; i < iw; i++) {
+            uint32_t l = imu->s[i % STEADY_IMU_RING].late_ns;
+            lmax = l > lmax ? l : lmax;
+            over += l > STEADY_PERIOD_NS / 2;
+        }
+        printf("  sensor (imu-sim) lateness, last 2 s: max %u us, %u samples over 1 ms\n", lmax / 1000, over);
+    }
+    steady_world_t w;
+    if (steady_seq_read(g_world, &w, sizeof w, (_Atomic uint32_t *)&g_world->seq))
+        printf("  servo side (servo-sim's own count): late commands %u, watchdog trips %u\n", w.late_cmds,
+               w.watchdog_trips);
     return 0;
 }
 
@@ -169,6 +189,7 @@ int main(int argc, char **argv)
     }
     if (one_shot)
         return summary();
+    steady_keep_off_cpu(steady_loop_cpu());   /* the loop owns its core */
 
     signal(SIGPIPE, SIG_IGN);
     steady_set_prio(STEADY_PRIO_TAP, SCHED_RR);
@@ -196,6 +217,7 @@ int main(int argc, char **argv)
     memset(&hist, 0, sizeof hist);
     uint32_t ticks = 0, compute_max = 0, total_max = 0;
     FILE *rec = NULL;
+    int rec_failed = 0;   /* a write failed (disk full?): stay stopped until "record stop" */
     static char line[8192];
     steady_cycle_t last;
     memset(&last, 0, sizeof last);
@@ -228,7 +250,9 @@ int main(int argc, char **argv)
 
         /* new control cycles: histogram, recording */
         uint32_t want_rec = atomic_load_explicit(&g_cmd->record, memory_order_relaxed);
-        if (want_rec && !rec) {
+        if (!want_rec)
+            rec_failed = 0;
+        if (want_rec && !rec && !rec_failed) {
             char name[33], path[128];
             memcpy(name, g_cmd->record_name, 32);
             name[32] = '\0';
@@ -240,6 +264,8 @@ int main(int argc, char **argv)
             rec = fopen(path, "w");
             if (rec)
                 csv_header(rec);
+            else
+                rec_failed = 1;
         } else if (!want_rec && rec) {
             fclose(rec);
             rec = NULL;
@@ -259,6 +285,13 @@ int main(int argc, char **argv)
             if (rec)
                 csv_row(rec, &r);
             last = r;
+        }
+        if (rec && ferror(rec)) {   /* never fill the disk silently */
+            fclose(rec);
+            rec = NULL;
+            rec_failed = 1;
+            steady_event_post(g_ev, STEADY_ROLE_TAP, STEADY_EV_SETTING, 0, 0, steady_now_ns(), 0,
+                              "recording stopped: write failed (disk full?)");
         }
 
         /* events: forward, and capture faults */
@@ -301,16 +334,17 @@ int main(int argc, char **argv)
         t.wake_max_ns = hist.max_ns;
         t.compute_max_ns = compute_max;
         t.total_max_ns = total_max;
+        if (!g_guard)   /* the AI's pid as steady-guard knows it, not as the AI says */
+            g_guard = steady_shm_map(STEADY_SHM_GUARD, sizeof *g_guard, 0, 0, 0);
         steady_pred_slot_t ps;
         if (steady_seq_read(g_pred, &ps, sizeof ps, (_Atomic uint32_t *)&g_pred->seq) &&
             ps.magic == STEADY_MAGIC_PRED) {
-            t.ai_alive = !ps.revoked && last.ai_age_samples <= STEADY_AI_MAX_AGE_SAMPLES;
+            uint32_t gpid = g_guard && g_guard->magic == STEADY_MAGIC_GUARD ? atomic_load(&g_guard->pid[1]) : 0u;
+            t.ai_alive = gpid != 0 && ps.pid == gpid && last.ai_age_samples <= STEADY_AI_MAX_AGE_SAMPLES;
             t.ai_updates = ps.updates;
             t.ai_infer_max_ns = ps.infer_max_ns;
             t.ai_model_id = ps.model_id;
         }
-        if (!g_guard)   /* the AI's pid as steady-guard knows it, not as the AI says */
-            g_guard = steady_shm_map(STEADY_SHM_GUARD, sizeof *g_guard, 0, 0, 0);
         if (g_guard && g_guard->magic == STEADY_MAGIC_GUARD)
             t.ai_pid = atomic_load(&g_guard->pid[1]);
         t.mode = atomic_load(&g_cmd->mode);

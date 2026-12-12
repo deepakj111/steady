@@ -1,9 +1,11 @@
 #!/bin/sh
 # Start Steady on the QNX 8.0 target. Run as root.
 #   sh /data/steady/run-demo.sh
-# Start order follows the data flow: sensor, servo, then the supervisor,
-# which starts steady-ctl (root, priority 60) and steady-ai (uid 1001,
-# priority 20). Telemetry last. Logs: /data/steady/log/.
+# Start order follows the data flow: sensor (priority 101), servo (99), then
+# the supervisor (70), which starts steady-ctl (root, 100, pinned to the last
+# CPU) and steady-ai (its own uid 1101, no login, priority 20). The safety
+# chain sits above 63, the most an unprivileged process can ask for.
+# Telemetry last. Logs: /data/steady/log/.
 # SPDX-License-Identifier: Apache-2.0
 
 D=${STEADY_DIR:-/data/steady}

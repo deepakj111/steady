@@ -42,7 +42,7 @@ ENUMS = {
     "mode": ("auto", "none", "wflc", "ai", "nopred"),
     "ai": ("normal", "wild", "frozen", "late", "nan", "hog"),
 }
-INTS = {"clip": (0, 31), "delay": (0, 50), "prio": (1, 63)}
+INTS = {"clip": (0, 31), "delay": (0, 50), "prio": (1, 100)}   # loop priority: lower it, never above 100
 NOARG = ("ai-kill", "ctl-kill", "reset", "hog", "isolation", "status")
 TARGET_ONLY = ("ctl-kill", "hog", "isolation", "status", "prio")
 
@@ -71,9 +71,12 @@ def remote_command(action: str, arg: str) -> str:
     return {
         "reset": f"{b}/steady-cmd reset",
         "status": f"{b}/steady-cmd status",
-        "ai-kill": f"kill -9 $({b}/steady-cmd pid ai)",
-        "ctl-kill": f"kill -9 $({b}/steady-cmd pid ctl)",
-        "hog": f"nohup {b}/steady-hog -p 40 -t 15 >/dev/null 2>&1 &",
+        # steady-cmd prints a pid only if steady-guard reports one running
+        # (never 0: `kill -9 0` would hit the shell's own process group)
+        "ai-kill": f"p=$({b}/steady-cmd pid ai) && kill -9 $p",
+        "ctl-kill": f"p=$({b}/steady-cmd pid ctl) && kill -9 $p",
+        # a runaway at priority 40: 100% of the loop's own CPU, 90% of the others
+        "hog": f"nohup {b}/steady-hog -p 40 -t 15 -c loop >/dev/null 2>&1 &",
         "isolation": f"{b}/steady-ai -t; ls -l /dev/servo0",
     }[action]
 

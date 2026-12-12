@@ -161,6 +161,16 @@ static void test_soup(void)
     for (int i = 0; i < 20; i++)
         steady_soup_step(&s, bad);
     CHECK(s.spills == 1, "NaN tilt counts as a spill, never as safe");
+    /* a bowl swinging fast past the rim: the dips back inside (about 17 ms
+     * per half-cycle at 9 Hz) are too short to re-arm, but it keeps pouring */
+    uint32_t swing = 0;
+    steady_soup_init(&s);
+    for (int k = 0; k < 30000; k++) {
+        float rel[2] = { (float)(12.0 * sin(2 * M_PI * 9.0 * k / 500.0)), 0.0f };
+        steady_soup_step(&s, rel);
+    }
+    swing = s.spills;
+    CHECK(swing > 200, "a sustained fast swing past the rim keeps counting (%u in 60 s)", swing);
 }
 
 static void test_ai_view_checks(void)
@@ -253,7 +263,7 @@ static void test_delay_formula(void)
         double expect = 2.0 * sin(M_PI * fr * tau);
         double got = 1.0 - r.reduction;
         printf("  delay %2d ms: residual %.3f, formula %.3f\n", d * 2, got, expect);
-        CHECK(fabs(got - expect) < 0.05, "residual vs formula at %d ms", d * 2);
+        CHECK(fabs(got - expect) < 0.01, "residual vs formula at %d ms", d * 2);
     }
     steady_clip_free(&clip);
 }
@@ -342,6 +352,88 @@ static void test_trust(void)
     }
     CHECK(frozen_seen && s.out.src == STEADY_SRC_WFLC, "frozen AI detected");
     steady_clip_free(&clip);
+}
+
+/* An AI that is accurate at the referee's old 27 ms horizon but wrong at
+ * the horizons the servo actually uses must not keep control: the referee
+ * scores the forecast that is commanded, at its own target instant. */
+static void horizon_attack(int profile, float lie_upto_ms, int *ai_led, double *reduction)
+{
+    steady_clip_t clip;
+    make_wandering_clip(&clip, 20000);
+    static steady_sim_t s;
+    steady_sim_init(&s, &clip, profile, 3, 0.5f);
+    s.ai_enabled = 0;
+    steady_ai_view_t v;
+    memset(&v, 0, sizeof v);
+    v.n_h = STEADY_AI_NH;
+    for (int i = 0; i < STEADY_AI_NH; i++)
+        v.h_ms[i] = 5.0f + 5.0f * i;
+    *ai_led = 0;
+    for (int i = 0; i < 8000; i++) {
+        uint64_t k = s.k;
+        if (k % 4 == 3) {
+            v.present = 1;
+            v.base_k = k;
+            v.updates++;
+            for (int a = 0; a < 2; a++)
+                for (int h = 0; h < STEADY_AI_NH; h++) {
+                    float truth = (float)steady_sim_oracle(&s, a, k + v.h_ms[h] / 2.0);
+                    v.pred_deg[a][h] = v.h_ms[h] <= lie_upto_ms ? -truth : truth;   /* inverted where it acts */
+                }
+        }
+        if (i == 4000)
+            steady_world_reset_counters(&s.world);
+        steady_imu_model_sample(&s.imu, k, s.gyro, s.hand, s.tremor);
+        steady_ctl_step(&s.ctl, k, s.gyro, &v, &s.act, &s.set, &s.out);
+        steady_world_command(&s.world, k, s.out.cmd_deg);
+        steady_world_step(&s.world, k, s.hand, s.tremor);
+        s.k++;
+        if (i >= 4000 && s.out.src == STEADY_SRC_AI)
+            (*ai_led)++;
+    }
+    *reduction = steady_world_reduction(&s.world);
+    steady_clip_free(&clip);
+}
+
+static void test_horizon_attack(void)
+{
+    int led;
+    double red;
+    horizon_attack(STEADY_ACT_DIGITAL, 20.0f, &led, &red);
+    printf("  AI wrong only at 5-20 ms (digital servo): AI led %d/4000, tremor removed %.0f%%\n", led, 100 * red);
+    CHECK(led < 200, "short-horizon liar loses control (digital: %d/4000)", led);
+    CHECK(red > 0.0, "and does not make the tremor worse (digital: %.2f)", red);
+    horizon_attack(STEADY_ACT_HOBBY, 30.0f, &led, &red);
+    printf("  AI wrong only at 5-30 ms (hobby servo): AI led %d/4000, tremor removed %.0f%%\n", led, 100 * red);
+    CHECK(led < 200, "short-horizon liar loses control (hobby: %d/4000)", led);
+    CHECK(red > 0.0, "and does not make the tremor worse (hobby: %.2f)", red);
+}
+
+/* A sensor fault must level the bowl gently, not snap it to centre. */
+static void test_safe_ramp(void)
+{
+    static steady_ctl_t c;
+    steady_ctl_init(&c);
+    c.last_cmd[0] = 10.0f;
+    c.last_cmd[1] = -10.0f;
+    c.n = STEADY_CTL_WARMUP_SAMPLES + 1;
+    steady_act_info_t act = { 2, 4.0f };
+    steady_ctl_settings_t set;
+    memset(&set, 0, sizeof set);
+    steady_ctl_out_t out;
+    float bad[2] = { NAN, 0.0f };
+    float prev = 10.0f;
+    int ok = 1;
+    for (int k = 0; k < 200; k++) {
+        steady_ctl_step(&c, (uint64_t)k, bad, NULL, &act, &set, &out);
+        float step = prev - out.cmd_deg[0];
+        if (out.src != STEADY_SRC_SAFE || step < 0.0f || step > STEADY_SAFE_RATE_DPS * STEADY_DT_S + 1e-4f)
+            ok = 0;
+        prev = out.cmd_deg[0];
+    }
+    CHECK(ok, "sensor fault: safe state, ramping at no more than %.0f deg/s", (double)STEADY_SAFE_RATE_DPS);
+    CHECK(fabsf(out.cmd_deg[0]) < 1e-4f && fabsf(out.cmd_deg[1]) < 1e-4f, "bowl level after the ramp");
 }
 
 static void test_watchdog(void)
@@ -435,6 +527,8 @@ int main(void)
     test_delay_formula();
     test_trust();
     test_source_stability();
+    test_horizon_attack();
+    test_safe_ramp();
     test_watchdog();
     test_shm_helpers_and_json();
     printf("%d passed, %d failed\n", g_pass, g_fail);

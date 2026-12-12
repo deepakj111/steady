@@ -77,8 +77,9 @@ ssh root@$IP uname -a             # QNX noname 8.0.0 ... x86_64
 The image has a read-write partition at `/data`; Steady lives in
 `/data/steady`. The users are `root`, `qnxuser` (uid 1000) and `user1`…`user6`
 (uid 1001…), each with its own name as password, and ssh accepts root. That
-is fine for a lab VM and nowhere else. steady-ai runs as uid 1001, which is
-`user1` on this image.
+is fine for a lab VM and nowhere else. steady-ai runs as uid/gid 1101, which
+has no account and no login on the image: setuid() needs no passwd entry,
+and no person can ever log in as the AI.
 
 ## 4. Deploy and run
 
@@ -105,7 +106,12 @@ scp -r root@$IP:/data/steady/rec results/rec
 scp root@$IP:/data/steady/results/*.txt results/
 python3 host/analysis/timing_report.py results/rec/A.csv results/rec/B.csv \
         results/rec/C.csv results/rec/D.csv --out results/timing
+for r in A B C D; do gzip -9 -c results/rec/$r.csv > results/target-rec/$r.csv.gz; done
 ```
+
+`results/rec/` stays local (it can hold recordings of PADS clips, which may
+not be committed); the timing runs use the synthetic clip, so their
+recordings are kept, compressed, in `results/target-rec/`.
 
 Copy the numbers into `results/target-facts.md`, along with the host CPU,
 whether KVM was on, and the vCPU count.
@@ -117,6 +123,6 @@ whether KVM was on, and the vCPU count.
 | `run-demo: already running` | `sh /data/steady/stop-demo.sh` first |
 | `imu-sim: no clips` | `deploy.sh` did not copy `clips/`; run it from the repo root |
 | `steady-ai: cannot drop privileges` | started by a user other than root or steady-guard |
-| `MsgRegisterEvent` fails | old SDP (before 8.0) or a mismatched build |
+| `MsgRegisterEvent` fails | an old SDP or a mismatched build: rebuild with SDP 8.0 |
 | dashboard says *not connected* | `steady-tap` not running (`pidin -p steady-tap`) or port 7400 blocked |
 | huge wake-up delays everywhere | KVM not in use: check `/dev/kvm` and the `kvm` group |

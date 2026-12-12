@@ -39,6 +39,7 @@ typedef struct {
     uint32_t n_h;
     float h_ms[STEADY_AI_NH];
     float pred_deg[STEADY_AXES][STEADY_AI_NH];
+    uint32_t writer;             /* pid that wrote the slot (QNX build only) */
 } steady_ai_view_t;
 
 /* What the loop knows about the actuator (from servo-sim). */

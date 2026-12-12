@@ -29,6 +29,7 @@ void steady_world_reset_counters(steady_sim_world_t *w)
     w->spills_steady_base = w->steady.spills;
     w->steps_since_reset = 0;
     w->p_trem = w->p_res = 0.0;
+    w->sum_trem = w->sum_res = 0.0;
 }
 
 int steady_world_command(steady_sim_world_t *w, uint64_t cmd_k, const float cmd_deg[STEADY_AXES])
@@ -81,6 +82,8 @@ int steady_world_step(steady_sim_world_t *w, uint64_t k,
     }
     w->p_trem += SCORE_BETA * (e_t - w->p_trem);
     w->p_res += SCORE_BETA * (e_r - w->p_res);
+    w->sum_trem += e_t;
+    w->sum_res += e_r;
 
     /* intended orientation = hand - tremor, so the tilt away from it is: */
     if (steady_soup_step(&w->plain, tremor_deg))
@@ -98,6 +101,13 @@ float steady_world_reduction(const steady_sim_world_t *w)
     return (float)(1.0 - sqrt(w->p_res / w->p_trem));
 }
 
+float steady_world_reduction_total(const steady_sim_world_t *w)
+{
+    if (w->sum_trem < 1e-6)
+        return 0.0f;
+    return (float)(1.0 - sqrt(w->sum_res / w->sum_trem));
+}
+
 void steady_world_export(const steady_sim_world_t *w, steady_world_t *o)
 {
     o->magic = STEADY_MAGIC_WORLD;
@@ -111,6 +121,7 @@ void steady_world_export(const steady_sim_world_t *w, steady_world_t *o)
         o->steady_rel_deg[a] = w->steady.rel[a];
     }
     o->reduction = steady_world_reduction(w);
+    o->reduction_total = steady_world_reduction_total(w);
     o->rms_tremor_deg = (float)sqrt(w->p_trem);
     o->rms_residual_deg = (float)sqrt(w->p_res);
     o->spills_plain = w->plain.spills - w->spills_plain_base;

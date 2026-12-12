@@ -68,8 +68,8 @@ static int status(void)
         memcpy(&r, &lg->r[(wi - 1) % STEADY_LOG_RING], sizeof r);
     printf("clip %s | actuator %s | %s\n", s.clip_label, s.profile ? "digital" : "hobby",
            s.safe_state ? "SAFE STATE (centred)" : "cancelling");
-    printf("tremor rms %.2f deg -> %.2f deg, reduction %.0f%%\n", s.rms_tremor_deg, s.rms_residual_deg,
-           100.0 * s.reduction);
+    printf("tremor removed %.0f%% since reset (last 4 s: %.0f%%, rms %.2f deg -> %.2f deg)\n",
+           100.0 * s.reduction_total, 100.0 * s.reduction, s.rms_tremor_deg, s.rms_residual_deg);
     printf("spills: plain %u, steady %u in %.1f min\n", s.spills_plain, s.spills_steady, s.minutes);
     printf("loop: predictor src %u reason %u, horizon %.1f ms, tremor %.1f Hz, prio %u\n", r.src, r.reason,
            r.horizon_ms, r.wflc_hz, r.prio);
@@ -81,22 +81,23 @@ static int status(void)
     return 0;
 }
 
+/* Pids come from steady-guard only: never from the AI's slot (the AI writes
+ * that itself and could name any process) nor from a record a dead loop
+ * left behind. The answer is fed to kill -9, so 0 (not running, restart
+ * pending) prints nothing and fails: `kill -9 0` would hit our own group. */
 static int print_pid(const char *who)
 {
-    if (who && !strcmp(who, "ctl")) {
-        const steady_log_ring_t *lg = steady_shm_map(STEADY_SHM_LOG, sizeof *lg, 0, 0, 0);
-        printf("%u\n", lg ? lg->ctl_pid : 0u);
-        return lg ? 0 : 1;
+    int i = who && !strcmp(who, "ctl") ? 0 : who && !strcmp(who, "ai") ? 1 : -1;
+    if (i < 0)
+        return usage();
+    const steady_guard_info_t *g = steady_shm_map(STEADY_SHM_GUARD, sizeof *g, 0, 0, 0);
+    uint32_t pid = g && g->magic == STEADY_MAGIC_GUARD ? atomic_load(&g->pid[i]) : 0u;
+    if (pid == 0) {
+        fprintf(stderr, "steady-cmd: %s is not running (or is being restarted)\n", who);
+        return 1;
     }
-    if (who && !strcmp(who, "ai")) {
-        /* from steady-guard, never from the AI's slot: the AI writes that
-         * itself and could name any process, and the answer is fed to kill -9 */
-        const steady_guard_info_t *g = steady_shm_map(STEADY_SHM_GUARD, sizeof *g, 0, 0, 0);
-        int ok = g && g->magic == STEADY_MAGIC_GUARD;
-        printf("%u\n", ok ? atomic_load(&g->pid[1]) : 0u);
-        return ok ? 0 : 1;
-    }
-    return usage();
+    printf("%u\n", pid);
+    return 0;
 }
 
 int main(int argc, char **argv)
@@ -135,7 +136,7 @@ int main(int argc, char **argv)
     } else if (!strcmp(what, "ai") && (v = lookup(arg, FAULTS, 6)) >= 0) {
         atomic_store(&c->ai_fault, (uint32_t)v);
         snprintf(msg, sizeof msg, "AI fault mode %s", arg);
-    } else if (!strcmp(what, "prio") && arg && (v = atoi(arg)) >= 1 && v <= 63) {
+    } else if (!strcmp(what, "prio") && arg && (v = atoi(arg)) >= 1 && v <= STEADY_PRIO_CTL_MAX) {
         atomic_store(&c->ctl_prio, (uint32_t)v);
         snprintf(msg, sizeof msg, "steady-ctl priority %d", v);
     } else if (!strcmp(what, "reset")) {

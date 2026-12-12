@@ -61,13 +61,14 @@ def test_bridge_allow_list():
     assert bridge.validate("delay", "20") == "20"
     assert bridge.validate("delay", 99) is None
     assert bridge.validate("prio", "0") is None
+    assert bridge.validate("prio", "101") is None   # never above the loop's own priority
     assert bridge.validate("rm", "-rf") is None
     assert bridge.validate("ai-kill", None) == ""
     # every allowed action maps to a fixed template on the target
     for a in list(bridge.ENUMS) + list(bridge.INTS) + list(bridge.NOARG):
         arg = bridge.ENUMS[a][0] if a in bridge.ENUMS else (str(bridge.INTS[a][0]) if a in bridge.INTS else "")
         cmd = bridge.remote_command(a, arg)
-        assert cmd.startswith(("/data/steady/bin/", "kill -9 $(/data/steady/bin/", "nohup /data/steady/bin/"))
+        assert cmd.startswith(("/data/steady/bin/", "p=$(/data/steady/bin/steady-cmd pid ", "nohup /data/steady/bin/"))
 
 
 @pytest.mark.skipif(not SIM.exists(), reason="build the host tools first: make host")

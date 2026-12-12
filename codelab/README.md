@@ -10,8 +10,10 @@ supervisor that learns about a crash from the kernel itself.
 All code is in this repository; each step points to the exact function.
 
 **You will learn:** resource managers, timer pulses, `MsgDeliverEvent` with
-QNX 8.0's registered events, fixed-priority channels, priority inheritance,
-`name_attach` death notices, and `procmgr_ability`.
+registered (secure) events, fixed-priority channels, priority inheritance,
+the 63/64 priority boundary, `name_attach` death notices, and
+`procmgr_ability`. In Step 8 you write a 60-line program of your own that
+subscribes to the sensor and measures its own wake-up delay.
 
 ---
 
@@ -28,15 +30,31 @@ int code = pulse_attach(dpp, MSG_FLAG_ALLOC_PULSE, 0, on_tick, NULL);
 int coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);
 SIGEV_PULSE_INIT(&ev, coid, STEADY_PRIO_IMU, code, 0);
 timer_create(CLOCK_MONOTONIC, &ev, &tid);
+timer_settime(tid, TIMER_ABSTIME, &its, NULL);   /* armed at a known instant */
 ```
 
-The pulse carries priority 61, so the thread that receives it runs at 61
+The pulse carries priority 101, so the thread that receives it runs at 101
 while it handles the tick. That is the same thread that serves `read()` and
 `devctl()`: one dispatch loop, no locks.
 
-**Try it:** `make qnx`, deploy, then on the target run
-`/data/steady/bin/imu-sim -d /data/steady/clips &` and `cat /dev/imu0`.
-You see 20 lines a second: sample number, timestamp, two gyro rates.
+Each sample is stamped with the instant it was **due**, not the instant
+imu-sim got to run, so a late sensor counts against every deadline
+downstream. `on_tick` works out which sample is due from the clock itself
+rather than by counting pulses (see Pitfalls for why).
+
+**Try it:** `make qnx`, deploy, start everything with
+`sh /data/steady/run-demo.sh`, then on the target run `cat /dev/imu0`.
+You should see 20 lines a second, sample number, due time in ns, and two
+gyro rates in °/s:
+
+```
+270300 1385190261684  +145.42   -35.62 deg/s
+270325 1385240261684   +55.94  -133.48 deg/s
+270350 1385290261684  -172.81   -40.32 deg/s
+```
+
+(Every 25th sample, so 50 ms apart: the due times step by exactly
+50 000 000 ns.)
 
 ## Step 2: be a device, not a library (10 min)
 
@@ -56,8 +74,8 @@ A real IMU driver tells clients "new sample" with an event. The client says
 which pulse it wants, on which of *its* channels, and at which priority.
 The server stores it and fires it with `MsgDeliverEvent()`.
 
-QNX 8.0 adds one rule: **the client registers the event first**, naming the
-only server allowed to deliver it:
+With QNX's secure events there is one more rule: **the client registers the
+event first**, naming the only server allowed to deliver it:
 
 ```c
 SIGEV_PULSE_INIT(&sub.ev, self, prio, STEADY_PULSE_SAMPLE, 0);
@@ -66,9 +84,12 @@ devctl(imu_fd, DCMD_STEADY_IMU_SUBSCRIBE, &sub, sizeof sub, NULL);
 ```
 
 Client side: `qnx/steady-ctl/steady_ctl.c` → `main`. Server side:
-`imu_sim.c` → `io_devctl` stores it and `on_tick` delivers it. An
-unregistered event is refused (`EACCES`), so a compromised server cannot
-send your loop events you never asked for.
+`imu_sim.c` → `io_devctl` stores it and `on_tick` delivers it. A server can
+only deliver an event its client registered with it, so a compromised
+server cannot send your loop events you never asked for. imu-sim also caps
+non-root subscribers at two between them (it asks the kernel who is calling
+with `ConnectClientInfoExt`), so the AI cannot use up the slots the loop
+needs.
 
 ## Step 4: a loop that keeps its own priority (10 min)
 
@@ -82,9 +103,19 @@ for (;;) {
 ```
 
 `_NTO_CHF_FIXED_PRIORITY` means a pulse does not change the loop's priority:
-it stays at 60 whoever wakes it. The `devctl` to servo-sim (priority 59) is
-served **at 60**. That is priority inheritance, so nothing at 59.5 can delay
-the command.
+it stays at 100 whoever wakes it. The `devctl` to servo-sim (priority 99) is
+served **at 100**. That is priority inheritance: while servo-sim works on
+the loop's command, a thread at 99 or below cannot get in its way.
+
+Why 100 and not 60? On QNX any process may ask for priorities 1–63; 64 and
+above need the `PROCMGR_AID_PRIORITY` ability, which the AI has given up.
+So the sensor (101), the loop (100), the servo (99) and the supervisor (70)
+all sit where nothing unprivileged can reach. The loop also pins itself to
+the last CPU (`ThreadCtl(_NTO_TCTL_RUNMASK, ...)`), and the AI, supervisor
+and telemetry keep off that CPU.
+
+**Check it:** `pidin -P steady-ctl` should show `100f` and, between
+samples, `RECEIVE`.
 
 The loop's body is in the portable `core/ctl.c` → `steady_ctl_step`. It
 does not allocate, print or wait, and you can unit-test it on Linux
@@ -92,30 +123,40 @@ does not allocate, print or wait, and you can unit-test it on Linux
 
 ## Step 5: measure, don't guess (5 min)
 
-Each cycle, `steady-ctl` writes the wake-up delay (sample timestamp → loop
-running), its compute time (`ClockCycles()`), and sample → servo-command time
-into a lock-free ring. Start everything with `sh /data/steady/run-demo.sh`,
-then:
+Each cycle, `steady-ctl` writes the wake-up delay (sample due → loop
+running), its compute time (`ClockCycles()`), and sample due → servo-command
+time into a lock-free ring. With everything running:
 
 ```bash
 /data/steady/bin/steady-tap -s
 ```
 
-Write down p50, p99 and max. That is your baseline.
+Write down p50, p99 and max. That is your baseline. On our QEMU VM (nested
+inside WSL2) it looked like this:
+
+```
+last 4000 cycles (8.0 s): deadline met 4000, missed 0, samples skipped 0
+  wake-up delay  p50    300 us  p99    840 us  max   1338 us
+  sample->servo  p50    320 us  p99    920 us  max   1429 us
+```
 
 ## Step 6: break it, then fix it with priorities (10 min)
 
 ```bash
-/data/steady/bin/steady-hog -p 40 -t 15 &      # every CPU 90% busy at priority 40
-/data/steady/bin/steady-tap -s                 # loop at 60: deadlines still met
-/data/steady/bin/steady-cmd prio 30            # demote the loop below the hog
-/data/steady/bin/steady-hog -p 40 -t 10 ; /data/steady/bin/steady-tap -s   # misses appear
-/data/steady/bin/steady-cmd prio 60
+B=/data/steady/bin
+$B/steady-hog -p 40 -t 15 -c loop &   # the loop's own CPU 100% busy, the others 90%, at priority 40
+sleep 10; $B/steady-tap -s            # loop at 100: "missed 0" - the hog cannot touch it
+$B/steady-cmd prio 30                 # demote the loop below the hog
+$B/steady-hog -p 40 -t 10 -c loop; $B/steady-cmd status
+$B/steady-cmd prio 100
 ```
 
-Same code, same load: only the priority changed. With the dashboard open
-(`python3 host/bridge/bridge.py --target <ip>`), you can watch the spoon
-start spilling.
+With the loop demoted, the hog owns its CPU and the loop simply stops
+running. You should see `steady-cmd status` report thousands of missed
+cycles, `watchdog trips 1` (servo-sim centred the spoon after 50 ms of
+silence) and the Steady spill count climbing like an ordinary spoon's. Same
+code, same load: only the priority changed. With the dashboard open
+(`python3 host/bridge/bridge.py --target <ip>`), you can watch it happen.
 
 ## Step 7: an AI you do not have to trust (10 min)
 
@@ -128,8 +169,15 @@ procmgr_ability(0, PROCMGR_ADN_ROOT | PROCMGR_ADN_NONROOT |
 
 This denies every ability, in both domains, and locks the denial. The
 process opens what it needs *before* this line and never gets anything
-afterwards. Run `/data/steady/bin/steady-ai -t`: it drops to uid 1001 and
-tries to open the servo, and the open fails.
+afterwards. Run `/data/steady/bin/steady-ai -t`: it drops to its own uid
+(1101, which has no login) and tries four things. You should see:
+
+```
+steady-ai (uid 1101): open(/dev/servo0) refused: Permission denied
+steady-ai (uid 1101): resize of /steady_pred refused: Invalid argument
+steady-ai (uid 1101): raise to priority 64 refused: Operation not permitted (loop runs at 100)
+steady-ai (uid 1101): write access to /steady_cmd refused: Permission denied
+```
 
 Dropping privileges is not the whole story. The AI still *writes* one
 thing: its prediction slot in shared memory. If the AI owned that object, it
@@ -144,7 +192,7 @@ fchown(fd, 0, STEADY_AI_GID);                      /* root owns it, the AI's gro
 fchmod(fd, 0664);
 ```
 
-`steady-ai -t` now also tries to grow its slot, and gets `Invalid argument`.
+That is the second line above.
 
 Then the supervisor (`qnx/steady-guard/steady_guard.c`). It
 `name_attach`es "steady-guard". Each process it watches `name_open`s it, says
@@ -155,11 +203,59 @@ timeout. The guard also publishes the pids it launched in `/steady_guard`
 there. It must not ask the AI's own slot: the AI writes that and could name
 any process, and the answer is fed to `kill -9` as root.
 
+When the AI dies, the guard first clears its pid in `/steady_guard`; the
+loop uses the AI's slot only while the slot's pid matches that one, so from
+its next cycle it ignores the slot and the WFLC takes over.
+
 ```bash
-kill -9 $(/data/steady/bin/steady-cmd pid ai)   # loop falls back to WFLC this cycle
-kill -9 $(/data/steady/bin/steady-cmd pid ctl)  # new loop within 50 ms, or the watchdog centres the spoon
+p=$(/data/steady/bin/steady-cmd pid ai) && kill -9 $p    # loop falls back to WFLC
+p=$(/data/steady/bin/steady-cmd pid ctl) && kill -9 $p   # new loop within 50 ms, or the watchdog centres the spoon
 sh /data/steady/tests/kill-test.sh 10
 ```
+
+(Never write `kill -9 $(...)` with a command that can print 0: `kill -9 0`
+kills your own shell's whole process group. `steady-cmd pid` prints nothing
+and fails if the guard reports no such process.)
+
+## Step 8: your own real-time client (15 min)
+
+Now write one yourself. [`wake.c`](wake.c) is about 60 lines: it opens
+`/dev/imu0`, maps the sample ring read-only, registers a pulse, subscribes,
+and then does nothing but `MsgReceive` and measure how long after each
+sample's due time it got to run.
+
+```bash
+source ~/qnx800/qnxsdp-env.sh
+qcc -Vgcc_ntox86_64 -std=gnu11 -O2 -Wall -D_QNX_SOURCE -I. codelab/wake.c -o build/wake
+scp build/wake root@$IP:/data/steady/bin/
+ssh root@$IP /data/steady/bin/wake 50
+```
+
+You should see a line a second, like ours:
+
+```
+wake: priority 50, woken by /dev/imu0 every 2 ms
+wake-up delay: mean  287 us, max  1425 us, over 1 ms:   2 of 500
+wake-up delay: mean  243 us, max   645 us, over 1 ms:   0 of 500
+```
+
+Then experiment:
+
+- Start `steady-hog -p 60 -t 4` beside it: a hog *above* your priority,
+  90% busy on every CPU. Ours went from this to that, and back when the hog
+  ended (Steady's own loop, at 100, did not notice):
+
+  ```
+  wake-up delay: mean  242 us, max   511 us, over 1 ms:   0 of 500
+  wake-up delay: mean 1247 us, max  2010 us, over 1 ms: 294 of 500
+  ```
+
+  Run `wake 62` instead, and the same hog at 60 cannot touch you:
+  `mean 153 us, max 476 us, over 1 ms: 0 of 500`.
+- Try it as a normal user: `on -u 1101:1101 /data/steady/bin/wake 80`. You
+  get `priority 80: Operation not permitted`, and even the pulse cannot
+  lift you: `pidin -P wake` shows the thread at 63. That ceiling is why
+  Steady's safety chain lives at 70–101.
 
 ## Pitfalls we hit on the real target
 
@@ -174,14 +270,30 @@ them yourself:
   (`qnx/steady-ctl/steady_ctl.c` → `main`).
 - **A deploy that locked out the AI.** `mktemp -d` makes a 0700 folder, and
   `tar` copied that mode onto `/data/steady`. Root could run everything, but
-  uid 1001 could not even enter the folder, so the AI exited at once in a
-  crash loop. Fix in `target/deploy.sh`: `chmod 755` the staging folder and
+  the AI's uid could not even enter the folder, so the AI exited at once in
+  a crash loop. Fix in `target/deploy.sh`: `chmod 755` the staging folder and
   `chown -R 0:0` on the target. `steady-guard` now prints *why* a child
   failed to start.
 - **A test that was too strict.** The kill test expected the watchdog to
   trip every time the loop was killed. On QNX the supervisor often restarts
   the loop in under 50 ms, before the watchdog is needed. Both outcomes are
   safe; the test now accepts either.
+- **Priority 60 was not out of reach.** The first version ran the loop at
+  60 and the AI at 20, which looked safe, but any process may raise itself
+  to 63. A misbehaving AI could have climbed above its own loop. Everything
+  safety-related now runs at 70–101, and `steady-ai -t` checks that 64 is
+  refused.
+- **A timestamp that hid the sensor's own lateness.** Samples were first
+  stamped when imu-sim got to run, so a late imu-sim never counted against
+  a deadline. Stamping the due instant by *counting* timer pulses was worse:
+  the count drifted ahead of the clock and every sample looked 17 ms late.
+  The fix is to take the sample number from the clock itself, and to follow
+  the timer's earliest firing (timers fire on the 1 ms OS tick, and a VM's
+  tick can step by a whole tick).
+- **A slot written by two processes.** The guard used to mark the AI's slot
+  "revoked" when the AI died, while a restarted AI could already be writing
+  it: two writers break a seqlock. Now only the AI writes the slot, and the
+  guard withdraws the AI by clearing the pid it publishes.
 
 ## What next
 

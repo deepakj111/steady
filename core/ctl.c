@@ -86,20 +86,11 @@ void steady_ctl_step(steady_ctl_t *c, uint64_t k, const float gyro_dps[STEADY_AX
     if (ai_why == STEADY_WHY_OK && c->frozen_count >= STEADY_AI_FROZEN_UPDATES)
         ai_why = STEADY_WHY_AI_FROZEN;
 
-    /* 2. 125 Hz work: WFLC update and the trust referee */
+    /* 2. 125 Hz work: WFLC update, and the referee scores past forecasts */
     if (produced) {
-        float wp[STEADY_AXES], ap[STEADY_AXES];
-        int have_ap = 0;
-        for (int a = 0; a < STEADY_AXES; a++) {
+        for (int a = 0; a < STEADY_AXES; a++)
             steady_wflc_update(&c->wflc[a], c->fe.dec_hp[a]);
-            wp[a] = (float)steady_wflc_predict(&c->wflc[a], STEADY_TRUST_EVAL_SAMPLES * STEADY_DT_S);
-        }
-        if (ai_why == STEADY_WHY_OK) {
-            double off_ms = ((double)c->fe.dec_k + STEADY_TRUST_EVAL_SAMPLES - (double)ai->base_k) *
-                            (STEADY_DT_S * 1000.0);
-            have_ap = steady_ai_view_at(ai, off_ms, ap) == 0;
-        }
-        steady_trust_step(&c->trust, c->fe.dec, wp, have_ap ? ap : NULL);
+        steady_trust_step(&c->trust, c->fe.dec_k, c->fe.dec);
     }
 
     /* 3. actuator-aware horizon */
@@ -124,6 +115,22 @@ void steady_ctl_step(steady_ctl_t *c, uint64_t k, const float gyro_dps[STEADY_AX
     double h_samples = (double)(k_latch - k) + (F - 1) / 2.0 + lag_samples;
     double k_target = (double)k + h_samples;
     out->horizon_ms = (float)(h_samples * STEADY_DT_S * 1000.0);
+
+    /* 3b. both forecasts for this command's own target instant. When the
+     * actuator will latch this command, they go to the referee: it scores
+     * exactly what can move the spoon, at the horizon actually used. */
+    double since_stamp = (k_target - (double)c->fe.dec_k) * STEADY_DT_S;
+    float wp[STEADY_AXES], ap[STEADY_AXES];
+    for (int a = 0; a < STEADY_AXES; a++)
+        wp[a] = (float)steady_wflc_predict(&c->wflc[a], since_stamp);
+    double ai_off_ms = 0.0;
+    int have_ap = 0;
+    if (ai_why == STEADY_WHY_OK) {
+        ai_off_ms = (k_target - (double)ai->base_k) * (STEADY_DT_S * 1000.0);
+        have_ap = steady_ai_view_at(ai, ai_off_ms, ap) == 0;
+    }
+    if (k_latch == k)
+        steady_trust_offer(&c->trust, k_target, wp, have_ap ? ap : NULL);
 
     /* 4. choose who predicts */
     int mode = set ? set->mode : STEADY_MODE_AUTO;
@@ -168,24 +175,27 @@ void steady_ctl_step(steady_ctl_t *c, uint64_t k, const float gyro_dps[STEADY_AX
     /* 5. predict the true tremor at the target instant */
     float pred[STEADY_AXES] = { 0 };
     if (src == STEADY_SRC_AI) {
-        double off_ms = (k_target - (double)ai->base_k) * (STEADY_DT_S * 1000.0);
         double reach_ms = ai->h_ms[STEADY_AI_NH - 1];
-        if (steady_ai_view_at(ai, off_ms, pred) != 0) {
+        if (have_ap) {
+            memcpy(pred, ap, sizeof pred);
+        } else if (!(k_latch > k && ai_off_ms > reach_ms && steady_ai_view_at(ai, reach_ms, pred) == 0)) {
             /* Beyond the AI's reach. Early in a long actuator frame that is
              * normal and harmless: a newer command replaces this one before
-             * the latch, so the AI's farthest forecast stands in. Only a
-             * command that could be latched falls back to the WFLC. */
-            if (!(k_latch > k && off_ms > reach_ms && steady_ai_view_at(ai, reach_ms, pred) == 0)) {
-                src = STEADY_SRC_WFLC;
-                why = STEADY_WHY_AI_STALE;
+             * the latch, so the AI's farthest forecast stands in. A command
+             * that could be latched falls back to the WFLC, and the WFLC
+             * must pass the do-no-harm gate on its own record. */
+            src = STEADY_SRC_WFLC;
+            why = STEADY_WHY_AI_STALE;
+            if (mode == STEADY_MODE_AUTO && !steady_trust_gate(&c->trust, c->trust.err_wflc)) {
+                src = STEADY_SRC_NONE;
+                why = STEADY_WHY_NO_TREMOR;
             }
         }
     }
-    double since_stamp = (k_target - (double)c->fe.dec_k) * STEADY_DT_S;
     for (int a = 0; a < STEADY_AXES; a++) {
         switch (src) {
         case STEADY_SRC_WFLC:
-            pred[a] = (float)steady_wflc_predict(&c->wflc[a], since_stamp);
+            pred[a] = wp[a];
             break;
         case STEADY_SRC_NOPRED:
             pred[a] = (float)steady_wflc_predict(&c->wflc[a], (double)(k - c->fe.dec_k) * STEADY_DT_S);
@@ -210,9 +220,13 @@ void steady_ctl_step(steady_ctl_t *c, uint64_t k, const float gyro_dps[STEADY_AX
             why = STEADY_WHY_INTERNAL;
         }
     }
+    const float safe_step = STEADY_SAFE_RATE_DPS * (float)STEADY_DT_S;
     for (int a = 0; a < STEADY_AXES; a++) {
         if (src == STEADY_SRC_SAFE) {
-            cmd[a] = 0.0f;
+            /* level the bowl gently: an abrupt centring move can fling the
+             * soup the way the tremor would */
+            float l = isfinite(c->last_cmd[a]) ? c->last_cmd[a] : 0.0f;
+            cmd[a] = l - steady_clampf(l, -safe_step, safe_step);
         } else {
             cmd[a] = steady_clampf(cmd[a], -STEADY_CMD_LIMIT_DEG, STEADY_CMD_LIMIT_DEG);
             cmd[a] = c->last_cmd[a] + steady_clampf(cmd[a] - c->last_cmd[a], -max_step, max_step);

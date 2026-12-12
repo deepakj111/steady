@@ -1,12 +1,17 @@
 /*
  * imu-sim - the wrist sensor, as a QNX resource manager at /dev/imu0.
  *
- * Priority 61, SCHED_FIFO: the highest in Steady, like a sensor ISR thread.
+ * Priority 101, SCHED_FIFO: the highest in Steady, like a sensor ISR thread,
+ * and above 63, so no unprivileged process can delay it.
  * It is the system's only clock. Every 2 ms a timer pulse makes it:
  *   1. produce sample k from the patient clip (gyro only, one sample late,
  *      with bias and noise - see core/clip.c);
- *   2. publish it in /steady_imu (lock-free ring) and the simulation truth
- *      in /steady_truth (which the controller never maps);
+ *   2. stamp it with the instant it was due on the 2 ms grid (so imu-sim's
+ *      own lateness counts against every deadline downstream, and is
+ *      reported per sample), publish it in /steady_imu (lock-free ring) and
+ *      the simulation truth in /steady_truth (which the controller never
+ *      maps); a sample whose time passed while imu-sim could not run is
+ *      skipped, never made up, and the loop counts it as a miss;
  *   3. deliver each subscriber's registered pulse with MsgDeliverEvent(),
  *      exactly how a real driver signals "data ready". On hardware, step 1
  *      becomes InterruptAttachEvent() on the IMU's data-ready line.
@@ -14,6 +19,8 @@
  *
  * Interface (same as a real IMU driver would offer):
  *   devctl(DCMD_STEADY_IMU_SUBSCRIBE, {registered sigevent, decimation})
+ *     anyone may subscribe, but processes not running as root share at most
+ *     MAX_UNPRIV_SUBS slots, so they can never lock the loop out
  *   read() blocks and returns one text line per 50 ms: `cat /dev/imu0`
  *
  * May touch: its own shm objects, the clip files. Must not: anything else.
@@ -26,6 +33,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,10 +50,11 @@
 
 #define MAX_CLIPS   32
 #define MAX_SUBS    8
+#define MAX_UNPRIV_SUBS 2       /* slots non-root clients may hold, all together */
 #define MAX_READERS 8
 #define TEXT_EVERY  25          /* one text line per 50 ms */
 
-typedef struct { int used; int rcvid; void *ocb; struct sigevent ev; uint32_t decim; } sub_t;
+typedef struct { int used; int rcvid; void *ocb; struct sigevent ev; uint32_t decim; uid_t uid; } sub_t;
 typedef struct { int used; int rcvid; void *ocb; size_t nbytes; } reader_t;
 
 static sub_t g_subs[MAX_SUBS];
@@ -58,6 +67,17 @@ static steady_truth_ring_t *g_truth;
 static steady_cmd_t *g_cmd;
 static uint64_t g_k;
 static uint32_t g_deliver_fail;
+static timer_t g_tid;
+/* The 2 ms grid. The timer is armed at g_t0, but timers fire on the OS tick
+ * (1 ms here) and, in a VM, the tick's phase can step by a whole tick now and
+ * then. So the grid follows the timer's earliest firing over the last 0.5-1 s
+ * (the way a driver locks onto an IMU's own clock): sample k is due at
+ * g_t0 + phase + k*T, and anything later than that is imu-sim's lateness. */
+#define PHASE_BLOCK 256       /* samples per block; phase = min of two blocks */
+static int64_t g_t0;
+static int64_t g_phase;
+static int64_t g_blk_min[2] = { INT64_MAX, INT64_MAX };
+static unsigned g_blk, g_blk_n;
 
 static resmgr_connect_funcs_t g_connect;
 static resmgr_io_funcs_t g_io;
@@ -118,8 +138,30 @@ static void forget_ocb(void *ocb)
 static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handle)
 {
     (void)ctp; (void)code; (void)flags; (void)handle;
-    const uint64_t k = g_k;
-    int64_t t = steady_now_ns();
+    /* The sample index comes from the clock, not from counting pulses: the
+     * newest sample due by now. A pulse for a sample already made is ignored;
+     * samples whose time passed while we were not running are skipped, and
+     * the loop counts every skipped sample as a miss. So lateness here is
+     * always under one period, and anything worse is a miss downstream. */
+    const int64_t T = STEADY_PERIOD_NS;
+    const int64_t now = steady_now_ns();
+    const int64_t rel = now - g_t0 - g_phase + T / 4;   /* tolerate firing up to T/4 early */
+    if (rel < 0)
+        return 0;
+    const uint64_t k = (uint64_t)(rel / T);
+    if (k < g_k)
+        return 0;
+    const int64_t off = now - g_t0 - (int64_t)k * T;    /* this firing, from the nominal grid */
+    if (off < g_blk_min[g_blk])
+        g_blk_min[g_blk] = off;
+    if (++g_blk_n == PHASE_BLOCK) {
+        g_blk ^= 1u;
+        g_blk_min[g_blk] = INT64_MAX;
+        g_blk_n = 0;
+    }
+    g_phase = g_blk_min[0] < g_blk_min[1] ? g_blk_min[0] : g_blk_min[1];
+    const int64_t t = g_t0 + g_phase + (int64_t)k * T;   /* when it was due */
+    const int64_t late = now - t;
 
     uint32_t want = atomic_load_explicit(&g_cmd->clip, memory_order_relaxed) % (uint32_t)g_nclips;
     if ((int)want != g_clip)
@@ -140,6 +182,7 @@ static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handl
     memcpy(s->gyro_dps, gyro, sizeof gyro);
     s->clip_id = (uint32_t)g_clip;
     s->flags = 0;
+    s->late_ns = late > 0 && late < INT32_MAX ? (uint32_t)late : 0u;
     atomic_store_explicit(&g_imu->write_index, k + 1, memory_order_release);
 
     /* data ready: wake subscribers, highest priority first (pulse priority
@@ -149,6 +192,8 @@ static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handl
         if (!sb->used || (k % sb->decim) != sb->decim - 1)
             continue;
         if (MsgDeliverEvent(sb->rcvid, &sb->ev) != 0) {
+            if (errno == EAGAIN)   /* transient: keep the subscriber, try next sample */
+                continue;
             if (g_deliver_fail++ == 0)   /* EACCES: event not registered; ESRCH: client gone */
                 fprintf(stderr, "imu-sim: MsgDeliverEvent: %s (subscriber dropped)\n", strerror(errno));
             sb->used = 0;
@@ -214,16 +259,26 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
     uint32_t decim = req->decimation;
     if (decim == 0 || decim > 64)
         return EINVAL;
-    int slot = -1;
-    for (int i = 0; i < MAX_SUBS; i++)
+    struct _client_info *ci = NULL;
+    if (ConnectClientInfoExt(ctp->info.scoid, &ci, 0) == -1 || !ci)
+        return EPERM;
+    uid_t uid = ci->cred.euid;
+    ClientInfoExtFree(&ci);
+    int slot = -1, unpriv = 0;
+    for (int i = 0; i < MAX_SUBS; i++) {
         if (g_subs[i].used && g_subs[i].ocb == ocb)
             slot = i;   /* re-subscribe replaces */
+        else if (g_subs[i].used && g_subs[i].uid != 0)
+            unpriv++;
+    }
+    if (slot < 0 && uid != 0 && unpriv >= MAX_UNPRIV_SUBS)
+        return EBUSY;   /* the rest are kept for root: the loop and the servo */
     for (int i = 0; i < MAX_SUBS && slot < 0; i++)
         if (!g_subs[i].used)
             slot = i;
     if (slot < 0)
         return EBUSY;
-    g_subs[slot] = (sub_t){ 1, ctp->rcvid, ocb, req->ev, decim };
+    g_subs[slot] = (sub_t){ 1, ctp->rcvid, ocb, req->ev, decim, uid };
     memset(&msg->o, 0, sizeof msg->o);
     return _RESMGR_PTR(ctp, &msg->o, sizeof msg->o);
 }
@@ -295,8 +350,7 @@ int main(int argc, char **argv)
     }
     struct sigevent ev;
     SIGEV_PULSE_INIT(&ev, coid, STEADY_PRIO_IMU, code, 0);
-    timer_t tid;
-    if (timer_create(CLOCK_MONOTONIC, &ev, &tid) != 0) {
+    if (timer_create(CLOCK_MONOTONIC, &ev, &g_tid) != 0) {
         perror("imu-sim: timer_create");
         return 1;
     }
@@ -312,7 +366,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "imu-sim: priority %d: %s\n", STEADY_PRIO_IMU, strerror(err));
     fprintf(stderr, "imu-sim: %d clip(s), tick %u ns, period %lld ns, /dev/imu0 ready\n",
             g_nclips, steady_tick_ns(), (long long)STEADY_PERIOD_NS);
-    if (timer_settime(tid, 0, &its, NULL) != 0) {
+    g_t0 = steady_now_ns() + 10 * STEADY_PERIOD_NS;   /* absolute: the grid's origin */
+    its.it_value.tv_sec = (time_t)(g_t0 / 1000000000LL);
+    its.it_value.tv_nsec = (long)(g_t0 % 1000000000LL);
+    if (timer_settime(g_tid, TIMER_ABSTIME, &its, NULL) != 0) {
         perror("imu-sim: timer_settime");
         return 1;
     }
