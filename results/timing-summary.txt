@@ -1,0 +1,45 @@
+timing runs, Sat Dec 12 02:40:50 UTC 2026, QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+== run A
+last 4000 cycles (8.0 s): deadline met 4000, missed 0
+  wake-up delay  p50     20 us  p99    180 us  max    945 us
+  sample->servo  p50     40 us  p99    300 us  max    993 us
+  compute max 158 us (budget 300 us); all-time cycles 33457, misses 2
+clip synth-pd-strong | actuator hobby | cancelling
+tremor rms 5.60 deg -> 0.36 deg, reduction 94%
+spills: plain 435, steady 0 in 1.0 min
+loop: predictor src 2 reason 0, horizon 19.8 ms, tremor 4.5 Hz, prio 60
+cycles 33463, missed 2, watchdog trips 0, late commands 2
+settings: mode auto, ai normal, delay 0 ms
+== run B
+last 4000 cycles (8.0 s): deadline met 4000, missed 0
+  wake-up delay  p50     20 us  p99     40 us  max    206 us
+  sample->servo  p50     20 us  p99     60 us  max    319 us
+  compute max 105 us (budget 300 us); all-time cycles 48476, misses 2
+clip synth-pd-strong | actuator hobby | cancelling
+tremor rms 5.74 deg -> 0.42 deg, reduction 93%
+spills: plain 212, steady 0 in 0.5 min
+loop: predictor src 2 reason 0, horizon 21.8 ms, tremor 4.7 Hz, prio 60
+cycles 48482, missed 2, watchdog trips 0, late commands 3
+settings: mode auto, ai normal, delay 0 ms
+== run C
+last 4000 cycles (8.0 s): deadline met 4000, missed 0
+  wake-up delay  p50     20 us  p99     40 us  max    375 us
+  sample->servo  p50     20 us  p99     80 us  max    461 us
+  compute max 305 us (budget 300 us); all-time cycles 63512, misses 2
+clip synth-pd-strong | actuator hobby | cancelling
+tremor rms 5.81 deg -> 0.41 deg, reduction 93%
+spills: plain 208, steady 0 in 0.5 min
+loop: predictor src 2 reason 0, horizon 31.8 ms, tremor 4.6 Hz, prio 60
+cycles 63517, missed 2, watchdog trips 0, late commands 3
+settings: mode auto, ai hog, delay 0 ms
+== run D
+last 4000 cycles (8.0 s): deadline met 3998, missed 2
+  wake-up delay  p50     40 us  p99   1698 us  max   1698 us
+  sample->servo  p50     60 us  p99   5324 us  max   5324 us
+  compute max 483 us (budget 300 us); all-time cycles 66574, misses 1975
+clip synth-pd-strong | actuator hobby | cancelling
+tremor rms 5.47 deg -> 0.36 deg, reduction 93%
+spills: plain 80, steady 0 in 0.2 min
+loop: predictor src 2 reason 0, horizon 25.7 ms, tremor 5.0 Hz, prio 30
+cycles 66579, missed 1975, watchdog trips 0, late commands 1974
+settings: mode auto, ai normal, delay 0 ms

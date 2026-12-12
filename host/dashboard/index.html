@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steady - live</title>
+<!-- Steady dashboard. No external resources; served by host/bridge/bridge.py.
+     Keys: P presenter mode, T table view, D dark/light.
+     SPDX-License-Identifier: Apache-2.0 -->
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --plain: #f47230; --steady: #257de0;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  --soup: #c98a2b; --spoon: #8d8d8d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --plain: #e76624; --steady: #338ced; --soup: #d9a043; --spoon: #b5b5b5;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+  --plain: #e76624; --steady: #338ced; --soup: #d9a043; --spoon: #b5b5b5;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--page);
+  color: var(--text-primary); min-height: 100vh; padding: 12px 16px; font-size: 14px; }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+header h1 { font-size: 22px; margin: 0 8px 0 0; }
+.badge { border-radius: 999px; padding: 3px 10px; border: 1px solid var(--border); background: var(--surface-1);
+  font-size: 13px; color: var(--text-secondary); }
+.badge b { color: var(--text-primary); font-weight: 600; }
+.grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 12px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.card h2 { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin: 0 0 8px;
+  text-transform: uppercase; letter-spacing: .04em; }
+.spoons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.spoon canvas { width: 100%; height: 190px; display: block; }
+.spoon .lbl { display: flex; justify-content: space-between; align-items: baseline; }
+.spoon .name { font-weight: 600; display: flex; gap: 6px; align-items: center; }
+.key { width: 12px; height: 4px; border-radius: 2px; display: inline-block; }
+.spill { color: var(--text-secondary); }
+.spill b { color: var(--text-primary); font-size: 18px; }
+.heroes { display: grid; grid-template-columns: 0.9fr 1.2fr 1.1fr; gap: 10px; }
+.hero .v { font-size: clamp(24px, 2.6vw, 40px); font-weight: 650; line-height: 1.1; white-space: nowrap; }
+.hero .s { color: var(--text-secondary); font-size: 13px; }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: clamp(16px, 1.6vw, 24px); font-weight: 650; white-space: nowrap; }
+.status i { font-style: normal; width: 26px; height: 26px; border-radius: 50%; display: inline-grid;
+  place-items: center; font-size: 15px; color: #fff; }
+.chartwrap { position: relative; }
+#trace, #hist { width: 100%; display: block; }
+#trace { height: 210px; } #hist { height: 150px; }
+.tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 8px; font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: none;
+  white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kv { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 12px; margin-top: 8px; }
+.kv div { font-size: 12px; color: var(--text-secondary); }
+.kv b { display: block; font-size: 17px; color: var(--text-primary); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#events { list-style: none; margin: 0; padding: 0; max-height: 210px; overflow: auto; font-size: 13px; }
+#events li { padding: 3px 0; border-bottom: 1px solid var(--grid); display: grid;
+  grid-template-columns: 64px 92px 1fr; gap: 6px; }
+#events .t { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+#events .src { color: var(--text-secondary); }
+#lastcmd { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; margin: 6px 0 0;
+  max-height: 90px; overflow: auto; color: var(--text-secondary); }
+.controls { display: flex; flex-wrap: wrap; gap: 14px 22px; align-items: center; }
+.controls .grp { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.controls .grp > span { color: var(--text-secondary); font-size: 12px; margin-right: 4px; }
+button { font: inherit; font-size: 13px; border: 1px solid var(--border); background: var(--page);
+  color: var(--text-primary); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+button[aria-pressed="true"] { outline: 2px solid var(--steady); outline-offset: -2px; font-weight: 600; }
+button.danger { border-color: var(--critical); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+input[type=range] { width: 160px; }
+.warn { background: var(--warning); color: #0b0b0b; padding: 6px 10px; border-radius: 6px; font-weight: 600;
+  display: none; margin-bottom: 10px; }
+table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+td, th { border-bottom: 1px solid var(--grid); padding: 3px 10px; text-align: left; }
+#tableview { display: none; }
+.presenter .controls-card, .presenter #lastcmd-card { display: none; }
+.presenter .hero .v { font-size: clamp(28px, 3.4vw, 52px); }
+.presenter .spoon canvas { height: 240px; }
+@media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
+@media (forced-colors: active) { .key, .status i { forced-color-adjust: none; } }
+</style>
+</head>
+<body>
+<div class="viz-root" id="root">
+<header>
+  <h1>Steady</h1>
+  <span class="badge" id="b-origin">connecting...</span>
+  <span class="badge">clip <b id="b-clip">-</b></span>
+  <span class="badge">actuator <b id="b-act">-</b></span>
+  <span class="badge">loop priority <b id="b-prio">-</b></span>
+  <span class="badge" style="margin-left:auto">P presenter · T table · D theme</span>
+</header>
+<div class="warn" id="simwarn">⚠ Host simulator: this is the portable control code running on a PC, not on QNX. Timing numbers here mean nothing.</div>
+
+<div class="grid">
+  <section class="card">
+    <h2>The soup test</h2>
+    <div class="spoons">
+      <div class="spoon">
+        <div class="lbl"><span class="name"><span class="key" style="background:var(--plain)"></span>Ordinary spoon</span>
+          <span class="spill">spills <b id="sp-plain">0</b></span></div>
+        <canvas id="c-plain" aria-label="ordinary spoon tilt"></canvas>
+      </div>
+      <div class="spoon">
+        <div class="lbl"><span class="name"><span class="key" style="background:var(--steady)"></span>Steady</span>
+          <span class="spill">spills <b id="sp-steady">0</b></span></div>
+        <canvas id="c-steady" aria-label="Steady spoon tilt"></canvas>
+      </div>
+    </div>
+    <div class="s" style="color:var(--text-secondary);font-size:12px">Side view, pitch axis. Tilt drawn 2× actual. Soup spills past 5.7° (2.5 mm free-board on a 25 mm bowl).</div>
+  </section>
+
+  <section class="card">
+    <h2>Right now</h2>
+    <div class="heroes">
+      <div class="hero"><div class="v" id="h-red">-</div><div class="s">tremor removed (last 4 s)</div></div>
+      <div class="hero"><div class="v" id="h-spm">-</div><div class="s">spills per minute: ordinary → Steady</div></div>
+      <div class="hero"><div class="status" id="h-src"><i>?</i><span>-</span></div><div class="s" id="h-why">-</div></div>
+    </div>
+    <div class="kv">
+      <div>tremor<b id="k-hz">-</b></div>
+      <div>look-ahead<b id="k-hor">-</b></div>
+      <div>AI error / WFLC error<b id="k-err">-</b></div>
+      <div>AI process<b id="k-ai">-</b></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Tilt away from intended, pitch (degrees)</h2>
+    <div class="chartwrap"><canvas id="trace" aria-label="tilt over the last 5 seconds"></canvas><div class="tip" id="tip-trace"></div></div>
+  </section>
+
+  <section class="card">
+    <h2 id="timing-title">Control loop timing</h2>
+    <div class="chartwrap"><canvas id="hist" aria-label="wake-up delay histogram"></canvas><div class="tip" id="tip-hist"></div></div>
+    <div class="kv">
+      <div>wake-up p50 / p99<b id="t-p">-</b></div>
+      <div>wake-up max (1 s)<b id="t-max">-</b></div>
+      <div>sample → servo max<b id="t-tot">-</b></div>
+      <div>cycles / missed<b id="t-miss">-</b></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Events</h2>
+    <ul id="events"></ul>
+  </section>
+
+  <section class="card" id="lastcmd-card">
+    <h2>Last command</h2>
+    <div id="lastcmd">none yet</div>
+    <div id="tableview"><table><tbody id="tbody"></tbody></table></div>
+  </section>
+
+  <section class="card controls-card" style="grid-column:1/-1">
+    <div class="controls">
+      <div class="grp" data-act="mode"><span>predictor</span></div>
+      <div class="grp" data-act="ai"><span>AI fault</span></div>
+      <div class="grp"><span>break it</span>
+        <button class="danger" data-one="ai-kill">kill -9 AI</button>
+        <button class="danger" data-one="ctl-kill">kill -9 loop</button>
+        <button data-one="hog">CPU hog 15 s</button>
+        <button data-one="isolation">AI → servo?</button>
+      </div>
+      <div class="grp" data-act="profile"><span>actuator</span></div>
+      <div class="grp"><span>clip</span><button id="clip-prev">◀</button><b id="clip-n">0</b><button id="clip-next">▶</button></div>
+      <div class="grp"><span>extra delay</span><input type="range" id="delay" min="0" max="50" step="2" value="0"><b id="delay-v">0 ms</b></div>
+      <div class="grp"><span>loop prio</span><button data-prio="60">60</button><button data-prio="30">30</button></div>
+      <div class="grp"><button data-one="reset">reset counters</button><button data-one="status">status</button></div>
+    </div>
+  </section>
+</div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const root = $("root");
+const css = (v) => getComputedStyle(root).getPropertyValue(v).trim();
+const S = { info: null, last: null, hist: null, trace: [], ev: [], drops: { plain: [], steady: [] },
+            spills: { plain: null, steady: null }, clip: 0, origin: null };
+const SPILL_DEG = 5.7, TRACE_S = 5, DRAW_GAIN = 2;
+
+/* ---------- canvas helpers ---------- */
+function fit(c) {
+  const r = c.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(r.width * d) || c.height !== Math.round(r.height * d)) {
+    c.width = Math.round(r.width * d); c.height = Math.round(r.height * d);
+  }
+  const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0);
+  return [g, r.width, r.height];
+}
+
+/* ---------- the spoons ---------- */
+function drawSpoon(id, relDeg, color, drops) {
+  const [g, w, h] = fit($(id));
+  g.clearRect(0, 0, w, h);
+  const cx = w * 0.6, cy = h * 0.5, R = Math.min(w * 0.28, h * 0.42);
+  const a = (isFinite(relDeg) ? relDeg : 0) * DRAW_GAIN * Math.PI / 180;
+  g.save(); g.translate(cx, cy); g.rotate(-a);
+  /* handle */
+  g.strokeStyle = css("--spoon"); g.lineWidth = 8; g.lineCap = "round";
+  g.beginPath(); g.moveTo(-R * 0.95, 0); g.lineTo(-R * 2.3, R * 0.25); g.stroke();
+  /* bowl interior, for clipping the soup */
+  const bowl = new Path2D(); bowl.ellipse(0, 0, R, R * 0.55, 0, 0, Math.PI); bowl.closePath();
+  g.save(); g.clip(bowl);
+  g.rotate(a);   /* back to the world frame: soup stays level */
+  /* level set so the soup reaches the rim exactly at the drawn spill angle */
+  g.fillStyle = css("--soup");
+  g.fillRect(-2 * R, R * Math.sin(SPILL_DEG * DRAW_GAIN * Math.PI / 180), 4 * R, 2 * R);
+  g.restore();
+  g.strokeStyle = color; g.lineWidth = 4;
+  g.beginPath(); g.ellipse(0, 0, R, R * 0.55, 0, 0, Math.PI); g.stroke();
+  g.beginPath(); g.moveTo(-R, 0); g.lineTo(R, 0); g.lineWidth = 2; g.stroke();
+  g.restore();
+  /* drops */
+  g.fillStyle = css("--soup");
+  for (const d of drops) {
+    g.globalAlpha = Math.max(0, 1 - d.age / 0.9);
+    g.beginPath(); g.arc(d.x, d.y, 3, 0, 2 * Math.PI); g.fill();
+  }
+  g.globalAlpha = 1;
+  /* angle readout */
+  g.fillStyle = css("--text-secondary"); g.font = "12px system-ui";
+  g.fillText(`${isFinite(relDeg) ? relDeg.toFixed(1) : "-"}°`, 6, h - 8);
+  return { cx, cy, R, a };
+}
+function splash(which, geom, relDeg, n) {
+  const side = relDeg >= 0 ? -1 : 1;   /* the rim that dips spills */
+  for (let i = 0; i < Math.min(n, 3) * 6; i++) {
+    S.drops[which].push({ x: geom.cx + side * geom.R * Math.cos(geom.a), y: geom.cy - side * geom.R * Math.sin(geom.a),
+      vx: side * (30 + Math.random() * 60), vy: -20 - Math.random() * 60, age: 0 });
+  }
+}
+function stepDrops(dt) {
+  for (const k of ["plain", "steady"]) {
+    for (const d of S.drops[k]) { d.vy += 400 * dt; d.x += d.vx * dt; d.y += d.vy * dt; d.age += dt; }
+    S.drops[k] = S.drops[k].filter((d) => d.age < 0.9);
+  }
+}
+
+/* ---------- tilt trace ---------- */
+let traceHover = null;
+function drawTrace() {
+  const [g, w, h] = fit($("trace"));
+  g.clearRect(0, 0, w, h);
+  const L = 34, Rm = 110, T = 8, B = 22, pw = w - L - Rm, ph = h - T - B;
+  const pts = S.trace;
+  let m = SPILL_DEG * 1.4;
+  for (const p of pts) m = Math.max(m, Math.abs(p.p), Math.abs(p.s));
+  m = Math.ceil(m / 5) * 5;
+  const now = pts.length ? pts[pts.length - 1].t : 0;
+  const X = (t) => L + pw * (1 - (now - t) / TRACE_S), Y = (v) => T + ph / 2 - (v / m) * (ph / 2);
+  g.font = "11px system-ui"; g.fillStyle = css("--text-secondary"); g.textAlign = "right";
+  g.strokeStyle = css("--grid"); g.lineWidth = 1;
+  for (let v = -m; v <= m; v += 5) {
+    g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke();
+    g.fillText(String(v), L - 6, Y(v) + 4);
+  }
+  g.textAlign = "center";
+  for (let s = 0; s <= TRACE_S; s++) g.fillText(s === 0 ? "now" : `-${s} s`, X(now - s), h - 6);
+  /* spill lines */
+  g.setLineDash([4, 4]); g.strokeStyle = css("--critical");
+  for (const v of [SPILL_DEG, -SPILL_DEG]) { g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + pw, Y(v)); g.stroke(); }
+  g.setLineDash([]);
+  g.textAlign = "left"; g.fillStyle = css("--text-secondary");
+  g.fillText("spill line ±5.7°", L + pw + 6, Y(SPILL_DEG) + 4);
+  const line = (key, color) => {
+    g.strokeStyle = color; g.lineWidth = 2; g.lineJoin = "round"; g.beginPath();
+    pts.forEach((p, i) => (i ? g.lineTo(X(p.t), Y(p[key])) : g.moveTo(X(p.t), Y(p[key]))));
+    g.stroke();
+  };
+  line("p", css("--plain")); line("s", css("--steady"));
+  if (pts.length) {   /* direct labels at the line ends, kept apart */
+    const last = pts[pts.length - 1];
+    let yp = Y(last.p), ys = Y(last.s);
+    if (Math.abs(yp - ys) < 14) { const mid = (yp + ys) / 2; yp = mid + (yp >= ys ? 7 : -7); ys = mid + (ys > yp ? 7 : -7); }
+    g.fillStyle = css("--text-primary"); g.font = "12px system-ui";
+    g.fillText("ordinary", L + pw + 6, yp + 4); g.fillText("Steady", L + pw + 6, ys + 4);
+  }
+  if (traceHover !== null && pts.length) {
+    const t = now - (1 - (traceHover - L) / pw) * TRACE_S;
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p.t - t) < Math.abs(best.t - t)) best = p;
+    const x = X(best.t);
+    g.strokeStyle = css("--axis"); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+    for (const [k, c] of [["p", "--plain"], ["s", "--steady"]]) {
+      g.fillStyle = css("--surface-1"); g.beginPath(); g.arc(x, Y(best[k]), 6, 0, 7); g.fill();
+      g.fillStyle = css(c); g.beginPath(); g.arc(x, Y(best[k]), 4, 0, 7); g.fill();
+    }
+    const tip = $("tip-trace");
+    tip.innerHTML = `${(best.t - now).toFixed(2)} s<br>ordinary <b>${best.p.toFixed(2)}°</b><br>Steady <b>${best.s.toFixed(2)}°</b>`;
+    tip.style.display = "block"; tip.style.left = Math.min(x + 10, w - 140) + "px"; tip.style.top = "10px";
+  } else $("tip-trace").style.display = "none";
+}
+$("trace").addEventListener("mousemove", (e) => { traceHover = e.offsetX; });
+$("trace").addEventListener("mouseleave", () => { traceHover = null; });
+
+/* ---------- timing histogram ---------- */
+let histHover = null;
+function drawHist() {
+  const [g, w, h] = fit($("hist"));
+  g.clearRect(0, 0, w, h);
+  const L = 40, Rm = 8, T = 6, B = 22, pw = w - L - Rm, ph = h - T - B;
+  const hb = S.hist, binUs = (S.last && S.last.hist_bin_us) || 20;
+  g.font = "11px system-ui"; g.fillStyle = css("--text-secondary");
+  if (!hb) { g.fillText("waiting for the first second of data...", L, T + 20); return; }
+  const n = hb.length, maxc = Math.max(1, ...hb), lg = (c) => (c > 0 ? Math.log10(c + 1) / Math.log10(maxc + 1) : 0);
+  const bw = pw / n;
+  g.strokeStyle = css("--axis"); g.beginPath(); g.moveTo(L, T + ph); g.lineTo(L + pw, T + ph); g.stroke();
+  g.textAlign = "right";
+  for (const c of [1, 10, 100, 1000, 10000]) if (c <= maxc) {
+    const y = T + ph - lg(c) * ph; g.strokeStyle = css("--grid");
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); g.fillText(String(c), L - 4, y + 4);
+  }
+  g.textAlign = "center";
+  for (let us = 0; us <= n * binUs; us += 200) g.fillText(`${us} µs`, L + (us / binUs) * bw, h - 6);
+  g.fillStyle = css("--steady");
+  hb.forEach((c, i) => {
+    if (!c) return;
+    const bh = Math.max(2, lg(c) * ph), x = L + i * bw + 1, wd = Math.max(1, bw - 2), y = T + ph - bh;
+    g.beginPath(); g.roundRect ? g.roundRect(x, y, wd, bh, [Math.min(4, wd / 2), Math.min(4, wd / 2), 0, 0]) : g.rect(x, y, wd, bh); g.fill();
+  });
+  const tip = $("tip-hist");
+  if (histHover !== null) {
+    const i = Math.floor((histHover - L) / bw);
+    if (i >= 0 && i < n) {
+      tip.innerHTML = i === n - 1 ? `≥ ${i * binUs} µs: <b>${hb[i]}</b> cycles` : `${i * binUs}-${(i + 1) * binUs} µs: <b>${hb[i]}</b> cycles`;
+      tip.style.display = "block"; tip.style.left = Math.min(L + i * bw + 10, w - 160) + "px"; tip.style.top = "8px";
+      return;
+    }
+  }
+  tip.style.display = "none";
+}
+$("hist").addEventListener("mousemove", (e) => { histHover = e.offsetX; });
+$("hist").addEventListener("mouseleave", () => { histHover = null; });
+
+/* ---------- numbers ---------- */
+const SRC = {
+  AI: ["✓", "--good", "AI predictor"], WFLC: ["↺", "--warning", "WFLC fallback"],
+  NONE: ["–", "--axis", "not cancelling"], NOPRED: ["–", "--axis", "no look-ahead"],
+  SAFE: ["⚠", "--critical", "SAFE: centred"], ORACLE: ["★", "--axis", "oracle (sim)"],
+};
+function fmtUs(v) { return v >= 1000 ? (v / 1000).toFixed(2) + " ms" : Math.round(v) + " µs"; }
+function updateNumbers(t) {
+  const sim = t.origin !== "qnx";
+  $("b-origin").innerHTML = sim ? "source <b>host simulator</b>" : "source <b>QNX 8.0 target</b>";
+  $("simwarn").style.display = sim ? "block" : "none";
+  $("timing-title").textContent = sim ? "Loop timing (host simulator: not meaningful)" : "Control loop timing, measured on QNX";
+  $("b-clip").textContent = t.clip || "-";
+  $("b-act").textContent = `${t.profile ? "digital" : "hobby"} (${t.frame_ms} ms frame)`;
+  $("b-prio").textContent = t.ctl_prio;
+  $("sp-plain").textContent = t.spills_plain; $("sp-steady").textContent = t.spills_steady;
+  $("h-red").textContent = t.rms_tremor > 0.05 ? `${Math.round(100 * t.reduction)}%` : "no tremor";
+  const mins = Math.max(t.minutes, 1e-6);
+  $("h-spm").textContent = t.minutes > 0.05 ? `${Math.round(t.spills_plain / mins)} → ${Math.round(t.spills_steady / mins)}` : "-";
+  const s = SRC[t.safe ? "SAFE" : t.src] || ["?", "--axis", t.src];
+  const st = $("h-src"); st.querySelector("i").textContent = s[0];
+  st.querySelector("i").style.background = css(s[1]);
+  st.querySelector("i").style.color = (s[1] === "--warning") ? "#0b0b0b" : "#fff";
+  st.querySelector("span").textContent = s[2];
+  $("h-why").textContent = t.safe ? "watchdog: no command for 50 ms" : t.reason;
+  $("k-hz").textContent = `${t.wflc_hz.toFixed(1)} Hz`;
+  $("k-hor").textContent = `${t.horizon_ms.toFixed(1)} ms`;
+  $("k-err").textContent = `${t.err_ai.toFixed(3)} / ${t.err_wflc.toFixed(3)}`;
+  $("k-ai").textContent = !t.ai_alive ? "down" :
+    sim ? "simulated" : `alive, pid ${t.ai_pid || "-"}, ${Math.round(t.ai_infer_max_us)} µs`;
+  $("t-p").textContent = sim ? "n/a" : `${fmtUs(t.wake_p50_us)} / ${fmtUs(t.wake_p99_us)}`;
+  $("t-max").textContent = sim ? "n/a" : fmtUs(t.wake_max_us);
+  $("t-tot").textContent = sim ? "n/a" : fmtUs(t.total_max_us);
+  $("t-miss").textContent = `${t.cycles} / ${t.misses}`;
+  S.clip = t.clip_index; $("clip-n").textContent = t.clip_index;
+  for (const [act, val] of [["mode", ["auto", "none", "wflc", "ai", "nopred"][t.mode]],
+                            ["ai", ["normal", "wild", "frozen", "late", "nan", "hog"][t.ai_fault]],
+                            ["profile", t.profile ? "digital" : "hobby"]])
+    document.querySelectorAll(`[data-act="${act}"] button`).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === val)));
+  if (document.activeElement !== $("delay")) { $("delay").value = t.delay_ms; $("delay-v").textContent = `${t.delay_ms} ms`; }
+  if ($("tableview").style.display === "block") {
+    const rows = [["tremor rms (deg)", t.rms_tremor], ["residual rms (deg)", t.rms_residual], ["reduction", t.reduction],
+      ["spills ordinary", t.spills_plain], ["spills Steady", t.spills_steady], ["minutes", t.minutes],
+      ["predictor", t.src], ["reason", t.reason], ["horizon ms", t.horizon_ms], ["tremor Hz", t.wflc_hz],
+      ["wake p99 µs", t.wake_p99_us], ["cycles", t.cycles], ["misses", t.misses], ["watchdog trips", t.watchdog_trips]];
+    $("tbody").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${typeof v === "number" ? +v.toFixed(3) : v}</td></tr>`).join("");
+  }
+}
+
+/* ---------- events ---------- */
+function addEvent(e) {
+  const li = document.createElement("li");
+  const d = new Date();
+  li.innerHTML = `<span class="t">${d.toLocaleTimeString([], { hour12: false })}</span><span class="src"></span><span class="x"></span>`;
+  li.querySelector(".src").textContent = e.source;
+  li.querySelector(".x").textContent = e.text;
+  $("events").prepend(li);
+  while ($("events").children.length > 40) $("events").lastChild.remove();
+}
+
+/* ---------- stream ---------- */
+let geomP = null, geomS = null;
+function onTelemetry(t) {
+  S.last = t;
+  if (t.hist) S.hist = t.hist;
+  const now = performance.now() / 1000;
+  S.trace.push({ t: now, p: t.plain_rel[0], s: t.steady_rel[0] });
+  while (S.trace.length && S.trace[0].t < now - TRACE_S) S.trace.shift();
+  for (const [k, sp, rel, geom] of [["plain", t.spills_plain, t.plain_rel[0], geomP], ["steady", t.spills_steady, t.steady_rel[0], geomS]]) {
+    if (S.spills[k] !== null && sp > S.spills[k] && geom) splash(k, geom, rel, sp - S.spills[k]);
+    S.spills[k] = sp;
+  }
+  updateNumbers(t);
+}
+function connect() {
+  const es = new EventSource("/stream");
+  es.onmessage = (m) => {
+    let d; try { d = JSON.parse(m.data); } catch { return; }
+    if (d.type === "telemetry") onTelemetry(d);
+    else if (d.type === "event") addEvent(d);
+    else if (d.type === "command") $("lastcmd").textContent = (d.command || d.error || "") + (d.output ? "\n" + d.output : "");
+    else if (d.type === "bridge") {
+      if (d.mode) { S.info = d; setupControls(); }
+      if (!d.connected) $("b-origin").innerHTML = "source <b>not connected</b>";
+    }
+  };
+}
+
+/* ---------- controls ---------- */
+async function act(action, arg) {
+  try {
+    const r = await fetch("/action", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, arg }) });
+    const d = await r.json();
+    $("lastcmd").textContent = (d.command || d.error || "") + (d.output ? "\n" + d.output : "");
+  } catch (e) { $("lastcmd").textContent = String(e); }
+}
+let controlsReady = false;
+function setupControls() {
+  const allowed = new Set(S.info.actions || []);
+  if (!controlsReady) {
+    for (const [a, vals] of Object.entries(S.info.enums || {})) {
+      const grp = document.querySelector(`[data-act="${a}"]`);
+      for (const v of vals) {
+        const b = document.createElement("button"); b.textContent = v; b.dataset.v = v;
+        b.onclick = () => act(a, v); grp.appendChild(b);
+      }
+    }
+    document.querySelectorAll("[data-one]").forEach((b) => (b.onclick = () => act(b.dataset.one)));
+    document.querySelectorAll("[data-prio]").forEach((b) => (b.onclick = () => act("prio", +b.dataset.prio)));
+    $("clip-prev").onclick = () => act("clip", Math.max(0, S.clip - 1));
+    $("clip-next").onclick = () => act("clip", S.clip + 1);
+    $("delay").oninput = () => ($("delay-v").textContent = `${$("delay").value} ms`);
+    $("delay").onchange = () => act("delay", +$("delay").value);
+    controlsReady = true;
+  }
+  document.querySelectorAll("[data-one]").forEach((b) => (b.disabled = !allowed.has(b.dataset.one)));
+  document.querySelectorAll("[data-prio]").forEach((b) => (b.disabled = !allowed.has("prio")));
+}
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  const k = e.key.toLowerCase();
+  if (k === "p") root.classList.toggle("presenter");
+  if (k === "t") $("tableview").style.display = $("tableview").style.display === "block" ? "none" : "block";
+  if (k === "d") {
+    const dark = document.documentElement.dataset.theme === "dark" ||
+      (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    document.documentElement.dataset.theme = dark ? "light" : "dark";
+  }
+});
+
+/* ---------- render loop ---------- */
+let lastFrame = performance.now();
+function frame(ts) {
+  const dt = Math.min(0.1, (ts - lastFrame) / 1000); lastFrame = ts;
+  stepDrops(dt);
+  const t = S.last;
+  geomP = drawSpoon("c-plain", t ? t.plain_rel[0] : 0, css("--plain"), S.drops.plain);
+  geomS = drawSpoon("c-steady", t ? t.steady_rel[0] : 0, css("--steady"), S.drops.steady);
+  drawTrace(); drawHist();
+  requestAnimationFrame(frame);
+}
+connect();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

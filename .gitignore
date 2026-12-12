@@ -1,0 +1,21 @@
+# build output
+build/
+__pycache__/
+.venv/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# PADS data and anything derived from it: CC BY-NC-SA 4.0, never committed
+# to this Apache-2.0 repository. Download and convert locally (see README).
+host/data/raw/
+host/data/pads_clips/
+host/train/out/
+results/eval_pads*.csv
+results/rec/
+
+# editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

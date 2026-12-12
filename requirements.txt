@@ -1,0 +1,6 @@
+# Host tools only (data, training, tests). The QNX programs need none of this.
+numpy>=1.26
+scipy>=1.11
+torch>=2.2        # training only; CPU build is enough
+matplotlib>=3.8   # timing report figure (optional)
+pytest>=8

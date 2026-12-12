@@ -1,0 +1,22 @@
+kill test, 10 rounds, Sat Dec 12 02:43:29 UTC 2026
+round 1: kill steady-ai pid 6033435 -> new pid 6668315, loop misses 1975 -> 1975: PASS
+round 1: kill steady-ctl pid 6029338 -> new pid 6762522, watchdog centred the spoon: PASS
+round 2: kill steady-ai pid 6668315 -> new pid 6864923, loop misses 1975 -> 1975: PASS
+round 2: kill steady-ctl pid 6762522 -> new pid 6959130, watchdog centred the spoon: PASS
+round 3: kill steady-ai pid 6864923 -> new pid 7061531, loop misses 1975 -> 1975: PASS
+round 3: kill steady-ctl pid 6959130 -> new pid 7155738, watchdog centred the spoon: PASS
+round 4: kill steady-ai pid 7061531 -> new pid 7258139, loop misses 1975 -> 1975: PASS
+round 4: kill steady-ctl pid 7155738 -> new pid 7352346, back within 50 ms, no trip: PASS
+round 5: kill steady-ai pid 7258139 -> new pid 7454747, loop misses 1975 -> 1975: PASS
+round 5: kill steady-ctl pid 7352346 -> new pid 7548954, watchdog centred the spoon: PASS
+round 6: kill steady-ai pid 7454747 -> new pid 7651355, loop misses 1975 -> 1975: PASS
+round 6: kill steady-ctl pid 7548954 -> new pid 7745562, watchdog centred the spoon: PASS
+round 7: kill steady-ai pid 7651355 -> new pid 7847963, loop misses 1976 -> 1976: PASS
+round 7: kill steady-ctl pid 7745562 -> new pid 7942170, watchdog centred the spoon: PASS
+round 8: kill steady-ai pid 7847963 -> new pid 8044571, loop misses 1976 -> 1976: PASS
+round 8: kill steady-ctl pid 7942170 -> new pid 8138778, watchdog centred the spoon: PASS
+round 9: kill steady-ai pid 8044571 -> new pid 8241179, loop misses 1976 -> 1976: PASS
+round 9: kill steady-ctl pid 8138778 -> new pid 8335386, back within 50 ms, no trip: PASS
+round 10: kill steady-ai pid 8241179 -> new pid 8437787, loop misses 1976 -> 1977: FAIL
+round 10: kill steady-ctl pid 8335386 -> new pid 8531994, back within 50 ms, no trip: PASS
+result: 19 passed, 1 failed

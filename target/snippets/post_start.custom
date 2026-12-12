@@ -1,0 +1,7 @@
+# Steady: optional auto-start at the end of the QNX image's startup.
+# Copy to <your mkqnximage folder>/local/snippets/post_start.custom and rebuild
+# with `mkqnximage --build`. Runs only if Steady has been deployed to /data/steady.
+if [ -f /data/steady/run-demo.sh ] && [ -f /data/steady/autostart ]; then
+    mkdir -p /data/steady/log
+    sh /data/steady/run-demo.sh >/data/steady/log/autostart.log 2>&1 &
+fi
