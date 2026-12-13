@@ -9,8 +9,8 @@
  *   steady-cmd clip N
  *   steady-cmd delay MS               uncompensated delay in steady-ctl, 0..50
  *   steady-cmd mode auto|none|wflc|ai|nopred
- *   steady-cmd ai normal|wild|frozen|late|nan|hog
- *   steady-cmd prio N                 steady-ctl's own priority, 1..63
+ *   steady-cmd ai normal|wild|frozen|late|nan|hog|invert
+ *   steady-cmd prio N                 steady-ctl's own priority, 1..100 (the demo lowers it)
  *   steady-cmd reset                  reset spill counters
  *   steady-cmd record start NAME | record stop
  *
@@ -27,7 +27,7 @@
 #include "../../common/steady_sync.h"
 
 static const char *const MODES[] = { "auto", "none", "wflc", "ai", "nopred" };
-static const char *const FAULTS[] = { "normal", "wild", "frozen", "late", "nan", "hog" };
+static const char *const FAULTS[] = { "normal", "wild", "frozen", "late", "nan", "hog", "invert" };
 static const char *const PROFILES[] = { "hobby", "digital" };
 
 static int lookup(const char *s, const char *const *names, int n)
@@ -41,7 +41,7 @@ static int lookup(const char *s, const char *const *names, int n)
 static int usage(void)
 {
     fprintf(stderr, "usage: steady-cmd status | pid ctl|ai | profile hobby|digital | clip N | delay MS |\n"
-                    "       mode auto|none|wflc|ai|nopred | ai normal|wild|frozen|late|nan|hog |\n"
+                    "       mode auto|none|wflc|ai|nopred | ai normal|wild|frozen|late|nan|hog|invert |\n"
                     "       prio N | reset | record start NAME | record stop\n");
     return 2;
 }
@@ -133,7 +133,7 @@ int main(int argc, char **argv)
     } else if (!strcmp(what, "mode") && (v = lookup(arg, MODES, 5)) >= 0) {
         atomic_store(&c->mode, (uint32_t)v);
         snprintf(msg, sizeof msg, "predictor mode %s", arg);
-    } else if (!strcmp(what, "ai") && (v = lookup(arg, FAULTS, 6)) >= 0) {
+    } else if (!strcmp(what, "ai") && (v = lookup(arg, FAULTS, 7)) >= 0) {
         atomic_store(&c->ai_fault, (uint32_t)v);
         snprintf(msg, sizeof msg, "AI fault mode %s", arg);
     } else if (!strcmp(what, "prio") && arg && (v = atoi(arg)) >= 1 && v <= STEADY_PRIO_CTL_MAX) {

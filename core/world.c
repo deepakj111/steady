@@ -39,6 +39,11 @@ int steady_world_command(steady_sim_world_t *w, uint64_t cmd_k, const float cmd_
             return -1;
     if (w->have_cmd && cmd_k < w->cmd_k)
         return -1;   /* out of order: keep the newer one */
+    if (w->have_cmd && cmd_k > w->cmd_k) {
+        memcpy(w->prev_cmd, w->cmd, sizeof w->cmd);
+        w->prev_k = w->cmd_k;
+        w->have_prev = 1;
+    }
     for (int a = 0; a < STEADY_AXES; a++)
         w->cmd[a] = steady_clampf(cmd_deg[a], -STEADY_SERVO_LIMIT_DEG, STEADY_SERVO_LIMIT_DEG);
     w->cmd_k = cmd_k;
@@ -53,8 +58,19 @@ int steady_world_step(steady_sim_world_t *w, uint64_t k,
     int flags = 0;
     w->k = k;
 
+    /* The command for this step is the newest one computed from a sample no
+     * later than k. On the target the loop's command for k+1 can reach
+     * servo-sim before servo-sim has stepped k (the loop's message outranks
+     * the step pulse): that one waits for the next step. */
+    const float *cmd = w->cmd;
+    uint64_t cmd_k = w->cmd_k;
+    if (w->have_cmd && cmd_k > k && w->have_prev && w->prev_k <= k) {
+        cmd = w->prev_cmd;
+        cmd_k = w->prev_k;
+    }
+
     /* watchdog: no fresh command for 50 ms => centre the spoon */
-    int stale = !w->have_cmd || k > w->cmd_k + STEADY_WATCHDOG_SAMPLES;
+    int stale = !w->have_cmd || k > cmd_k + STEADY_WATCHDOG_SAMPLES;
     if (stale && !w->safe) {
         w->safe = 1;
         w->watchdog_trips++;
@@ -63,13 +79,13 @@ int steady_world_step(steady_sim_world_t *w, uint64_t k,
         w->safe = 0;
         flags |= STEADY_WORLD_SAFE_EXIT;
     }
-    if (!w->safe && w->cmd_k < k) {
+    if (!w->safe && cmd_k < k) {
         w->late_cmds++;   /* the command for this step did not arrive in time */
         flags |= STEADY_WORLD_LATE;
     }
 
     static const float zero[STEADY_AXES] = { 0 };
-    steady_actuator_step(&w->act, k, w->safe ? zero : w->cmd);
+    steady_actuator_step(&w->act, k, w->safe ? zero : cmd);
 
     double e_t = 0.0, e_r = 0.0;
     float res[STEADY_AXES];

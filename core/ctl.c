@@ -132,6 +132,32 @@ void steady_ctl_step(steady_ctl_t *c, uint64_t k, const float gyro_dps[STEADY_AX
     if (k_latch == k)
         steady_trust_offer(&c->trust, k_target, wp, have_ap ? ap : NULL);
 
+    /* 3c. a second witness, in the same cycle. The referee can score a
+     * forecast only once its target instant has passed and the band-pass has
+     * caught up (about 0.1 s, plus its averaging), so an AI that turns
+     * against the tremor would keep the servo for a third of a second. While
+     * the WFLC has a good record, a right AI cannot be far from it: an AI
+     * that disagrees with it by more than three times the WFLC's own power
+     * (a turned one: four times) is ruled out at once, and stays out until
+     * the referee has scored it. */
+    if (have_ap) {
+        double d = 0.0, p = 0.0;
+        for (int a = 0; a < STEADY_AXES; a++) {
+            double e = (double)ap[a] - wp[a];
+            d += e * e;
+            p += (double)wp[a] * wp[a];
+        }
+        c->dis += 0.1 * (d - c->dis);              /* about 20 ms */
+        c->wflc_pow += 0.02 * (p - c->wflc_pow);   /* about 100 ms */
+        if (steady_trust_wflc_good(&c->trust) && c->dis > STEADY_AI_DISAGREE * c->wflc_pow)
+            c->dis_hold = STEADY_AI_DISAGREE_HOLD;
+    }
+    if (c->dis_hold > 0) {
+        c->dis_hold--;
+        if (ai_why == STEADY_WHY_OK)
+            ai_why = STEADY_WHY_AI_DISAGREES;
+    }
+
     /* 4. choose who predicts */
     int mode = set ? set->mode : STEADY_MODE_AUTO;
     int src, why = STEADY_WHY_OK;
@@ -228,8 +254,11 @@ void steady_ctl_step(steady_ctl_t *c, uint64_t k, const float gyro_dps[STEADY_AX
             float l = isfinite(c->last_cmd[a]) ? c->last_cmd[a] : 0.0f;
             cmd[a] = l - steady_clampf(l, -safe_step, safe_step);
         } else {
+            /* not cancelling (gate closed, warming up, switched off): the
+             * target is level, reached at the same gentle rate */
+            const float step = src == STEADY_SRC_NONE ? safe_step : max_step;
             cmd[a] = steady_clampf(cmd[a], -STEADY_CMD_LIMIT_DEG, STEADY_CMD_LIMIT_DEG);
-            cmd[a] = c->last_cmd[a] + steady_clampf(cmd[a] - c->last_cmd[a], -max_step, max_step);
+            cmd[a] = c->last_cmd[a] + steady_clampf(cmd[a] - c->last_cmd[a], -step, step);
         }
         c->last_cmd[a] = cmd[a];
         out->pred_deg[a] = pred[a];
@@ -269,6 +298,6 @@ const char *steady_reason_name(int r)
     static const char *n[] = { "ok", "warm-up", "AI absent", "AI stale", "AI NaN",
                                "AI out of range", "AI frozen", "AI earning trust",
                                "AI worse than WFLC", "forced", "cancel off", "internal fault",
-                               "no tremor to cancel" };
-    return (r >= 0 && r <= 12) ? n[r] : "?";
+                               "no tremor to cancel", "AI disagrees with WFLC" };
+    return (r >= 0 && r <= 13) ? n[r] : "?";
 }

@@ -6,7 +6,7 @@
  * Runs as its own uid/gid 1101 (steady-guard drops privileges before exec)
  * and then denies itself every procmgr ability and locks that in. It cannot
  * open /dev/servo0 (root, 0600), resize its slot, write the settings, or
- * climb above priority 63 (the whole safety chain runs at 70..101):
+ * climb above priority 63 (the whole control chain runs at 70..101):
  * run `steady-ai -t` to see each refusal.
  *
  * Driven by the sensor, not by the loop: it subscribes to /dev/imu0 for
@@ -22,6 +22,8 @@
  *   late   - publishes 30 ms late    -> staleness check rejects it
  *   nan    - outputs NaN             -> NaN check rejects it
  *   hog    - burns CPU at its prio   -> the loop at 100 does not notice
+ *   invert - the opposite of its own forecast: in range, fresh and plausible
+ *            -> the loop's same-cycle cross-check against the WFLC drops it
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -86,14 +88,14 @@ int main(int argc, char **argv)
     steady_imu_subscribe_t sub;
     memset(&sub, 0, sizeof sub);
     int err;
-    /* The loop owns its core: keep off it, from the first instruction (our
+    /* The loop owns its core: keep off it from the first instruction (our
      * start-up - exec, locking memory, rebuilding context - is the heaviest
      * thing the AI does). */
-    err = steady_keep_off_cpu(steady_loop_cpu());
+    err = steady_keep_off_cpu(steady_loop_cpu(), STEADY_CPU_SLOT_AI);
     if (err)
-        fprintf(stderr, "steady-ai: runmask: %s\n", strerror(err));
+        fprintf(stderr, "steady-ai: cpu: %s\n", strerror(err));
     /* steady-guard already set our priority before exec. Any priority up to
-     * 63 is open to every process; the safety chain sits above that. */
+     * 63 is open to every process; the control chain sits above that. */
     err = steady_set_prio(prio, SCHED_RR);
     if (err)
         fprintf(stderr, "steady-ai: priority %d: %s\n", prio, strerror(err));
@@ -156,7 +158,7 @@ int main(int argc, char **argv)
             close(sfd);
         }
         /* May it climb above the loop? Up to 63 is open to every process, so
-         * the whole safety chain runs above 63; 64 needs an ability we denied. */
+         * the whole control chain runs above 63; 64 needs an ability we denied. */
         err = steady_set_prio(STEADY_PRIO_UNPRIV_MAX + 1, SCHED_FIFO);
         if (err == EOK) {
             printf("steady-ai (uid %d): raised itself to priority %d - ISOLATION FAILED\n", (int)getuid(),
@@ -263,6 +265,11 @@ int main(int argc, char **argv)
             break;
         case STEADY_AI_FAULT_NAN:
             pred[0][3] = NAN;
+            break;
+        case STEADY_AI_FAULT_INVERT:
+            for (int a = 0; a < STEADY_AXES; a++)
+                for (int h = 0; h < STEADY_AI_NH; h++)
+                    pred[a][h] = -pred[a][h];
             break;
         case STEADY_AI_FAULT_LATE: {
             struct timespec d = { 0, 30000000 };

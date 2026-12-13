@@ -7,7 +7,10 @@
  *     -> 2nd-order Butterworth high-pass 1.5 Hz = tremor band  (WFLC input)
  *
  * steady-ctl and steady-ai each run their own copy; because decimation is
- * aligned to the global sample index, both produce identical streams.
+ * aligned to the global sample index, both produce the same stream. Not
+ * quite after a skipped sample: the loop feeds zero rate for it while the AI
+ * reads the ring, so the two differ slightly for under a second (the AI's
+ * 20 ms error rises from about 3% to 7%; the referee scores what results).
  *
  * Every causal filter shifts phase. steady_frontend_response() returns the
  * exact complex response from the TRUE hand angle to the WFLC input, so the

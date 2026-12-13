@@ -86,7 +86,7 @@ input[type=range] { width: 160px; }
 table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 td, th { border-bottom: 1px solid var(--grid); padding: 3px 10px; text-align: left; }
 #tableview { display: none; }
-.presenter .controls-card, .presenter #lastcmd-card { display: none; }
+.presenter .controls-card, .presenter #lastcmd-card, .presenter .keys { display: none; }
 .presenter .hero .v { font-size: clamp(28px, 3.4vw, 52px); }
 .presenter .spoon canvas { height: 240px; }
 @media (max-width: 1000px) { .grid { grid-template-columns: 1fr; } }
@@ -101,7 +101,8 @@ td, th { border-bottom: 1px solid var(--grid); padding: 3px 10px; text-align: le
   <span class="badge">clip <b id="b-clip">-</b></span>
   <span class="badge">actuator <b id="b-act">-</b></span>
   <span class="badge">loop priority <b id="b-prio">-</b></span>
-  <span class="badge" style="margin-left:auto">P presenter · T table · D theme</span>
+  <span class="badge" style="margin-left:auto">simulated spoon and sensor · not a medical device</span>
+  <span class="badge keys">P presenter · T table · D theme</span>
 </header>
 <div class="warn" id="simwarn">⚠ Host simulator: this is the portable control code running on a PC, not on QNX. Timing numbers here mean nothing.</div>
 
@@ -286,8 +287,9 @@ function drawTrace() {
   line("p", css("--plain")); line("s", css("--steady"));
   if (pts.length) {   /* direct labels at the line ends, kept apart */
     const last = pts[pts.length - 1];
-    let yp = Y(last.p), ys = Y(last.s);
-    if (Math.abs(yp - ys) < 14) { const mid = (yp + ys) / 2; yp = mid + (yp >= ys ? 7 : -7); ys = mid + (ys > yp ? 7 : -7); }
+    const ySpill = Y(SPILL_DEG), away = (y) => (Math.abs(y - ySpill) < 14 ? ySpill + 14 : y);   /* clear of "spill line" */
+    let yp = away(Y(last.p)), ys = away(Y(last.s));
+    if (Math.abs(yp - ys) < 14) { if (yp <= ys) ys = yp + 14; else yp = ys + 14; }
     g.fillStyle = css("--text-primary"); g.font = "12px system-ui";
     g.fillText("ordinary", L + pw + 6, yp + 4); g.fillText("Steady", L + pw + 6, ys + 4);
   }
@@ -338,7 +340,8 @@ function drawHist() {
   if (histHover !== null) {
     const i = Math.floor((histHover - L) / bw);
     if (i >= 0 && i < n) {
-      tip.innerHTML = i === n - 1 ? `≥ ${i * binUs} µs: <b>${hb[i]}</b> cycles` : `${i * binUs}-${(i + 1) * binUs} µs: <b>${hb[i]}</b> cycles`;
+      const c = Number(hb[i]) || 0;   /* telemetry is data: never put it into HTML unescaped */
+      tip.innerHTML = i === n - 1 ? `≥ ${i * binUs} µs: <b>${c}</b> cycles` : `${i * binUs}-${(i + 1) * binUs} µs: <b>${c}</b> cycles`;
       tip.style.display = "block"; tip.style.left = Math.min(L + i * bw + 10, w - 160) + "px"; tip.style.top = "8px";
       return;
     }
@@ -377,7 +380,7 @@ function updateNumbers(t) {
   $("k-hor").textContent = `${t.horizon_ms.toFixed(1)} ms`;
   $("k-err").textContent = `${t.err_ai.toFixed(3)} / ${t.err_wflc.toFixed(3)}`;
   $("k-ai").textContent = !t.ai_alive ? "down" :
-    sim ? "simulated" : `alive, pid ${t.ai_pid || "-"}, ${Math.round(t.ai_infer_max_us)} µs`;
+    sim ? "simulated" : `alive, pid ${t.ai_pid || "-"}, slowest run ${fmtUs(t.ai_infer_max_us)}`;
   $("t-p").textContent = sim ? "n/a" : `${fmtUs(t.wake_p50_us)} / ${fmtUs(t.wake_p99_us)}`;
   $("t-max").textContent = sim ? "n/a" : fmtUs(t.wake_max_us);
   $("t-tot").textContent = sim ? "n/a" : fmtUs(t.total_max_us);
@@ -389,7 +392,7 @@ function updateNumbers(t) {
   $("t-miss").textContent = `${recent} / ${t.misses}`;
   S.clip = t.clip_index; $("clip-n").textContent = t.clip_index;
   for (const [act, val] of [["mode", ["auto", "none", "wflc", "ai", "nopred"][t.mode]],
-                            ["ai", ["normal", "wild", "frozen", "late", "nan", "hog"][t.ai_fault]],
+                            ["ai", ["normal", "wild", "frozen", "late", "nan", "hog", "invert"][t.ai_fault]],
                             ["profile", t.profile ? "digital" : "hobby"]])
     document.querySelectorAll(`[data-act="${act}"] button`).forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === val)));
   if (document.activeElement !== $("delay")) { $("delay").value = t.delay_ms; $("delay-v").textContent = `${t.delay_ms} ms`; }
@@ -398,8 +401,13 @@ function updateNumbers(t) {
       ["spills ordinary", t.spills_plain], ["spills Steady", t.spills_steady], ["minutes", t.minutes],
       ["predictor", t.src], ["reason", t.reason], ["horizon ms", t.horizon_ms], ["tremor Hz", t.wflc_hz],
       ["wake p99 µs", t.wake_p99_us], ["cycles", t.cycles], ["misses", t.misses], ["watchdog trips", t.watchdog_trips]];
-    $("tbody").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${typeof v === "number" ? +v.toFixed(3) : v}</td></tr>`).join("");
+    $("tbody").innerHTML = rows.map(([k, v]) => `<tr><th>${k}</th><td>${typeof v === "number" ? +v.toFixed(3) : esc(v)}</td></tr>`).join("");
   }
+}
+
+/* telemetry strings are data from the network: escape before any innerHTML */
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
 /* ---------- events ---------- */

@@ -32,6 +32,9 @@ typedef struct {
     float cmd[STEADY_AXES];
     uint64_t cmd_k;          /* sample the newest command was computed from */
     int have_cmd;
+    float prev_cmd[STEADY_AXES];   /* the one before it: a command can arrive */
+    uint64_t prev_k;               /* before the step it is not for has run   */
+    int have_prev;
     uint64_t cmds;
     int safe;
     uint32_t watchdog_trips, late_cmds;

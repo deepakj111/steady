@@ -106,6 +106,10 @@ static void ai_step(steady_sim_t *s)
                 v.pred_deg[a][i] = 45.0f * (((i + a) & 1) ? 1.0f : -1.0f);
     if (s->ai_fault == STEADY_AI_FAULT_NAN)
         v.pred_deg[0][3] = NAN;
+    if (s->ai_fault == STEADY_AI_FAULT_INVERT)
+        for (int a = 0; a < STEADY_AXES; a++)
+            for (int i = 0; i < STEADY_AI_NH; i++)
+                v.pred_deg[a][i] = -v.pred_deg[a][i];
     s->ai_pending = v;
     s->ai_has_pending = 1;
     s->ai_pending_visible_k = k + (uint64_t)s->ai_latency_samples +

@@ -1,53 +1,53 @@
-timing runs, Sat Dec 12 14:03:43 UTC 2026, QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+timing runs, Sun Dec 13 11:46:23 UTC 2026, QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
 == run A
 last 4000 cycles (8.0 s): deadline met 4000, missed 0, samples skipped 0
-  wake-up delay  p50    220 us  p99    420 us  max   1124 us
-  sample->servo  p50    240 us  p99    460 us  max   1250 us
-  compute max 266 us (budget 300 us); all-time cycles 38449, misses 5
-  sensor (imu-sim) lateness, last 2 s: max 786 us, 0 samples over 1 ms
-  servo side (servo-sim's own count): late commands 2, watchdog trips 0
+  wake-up delay  p50    220 us  p99    400 us  max   1290 us
+  sample->servo  p50    240 us  p99    460 us  max   1308 us
+  compute max 200 us (budget 300 us); all-time cycles 45876, misses 31
+  sensor (imu-sim) lateness, last 2 s: max 669 us, 0 samples over 1 ms
+  servo side (servo-sim's own count): late commands 4, watchdog trips 0
 clip synth-pd-strong | actuator hobby | cancelling
-tremor removed 93% since reset (last 4 s: 94%, rms 5.79 deg -> 0.37 deg)
-spills: plain 462, steady 0 in 1.0 min
-loop: predictor src 2 reason 0, horizon 29.7 ms, tremor 4.9 Hz, prio 100
-cycles 38454, missed 5, watchdog trips 0, late commands 2
+tremor removed 90% since reset (last 4 s: 93%, rms 5.74 deg -> 0.38 deg)
+spills: plain 471, steady 0 in 1.0 min
+loop: predictor src 2 reason 0, horizon 23.7 ms, tremor 5.0 Hz, prio 100
+cycles 45878, missed 31, watchdog trips 0, late commands 4
 settings: mode auto, ai normal, delay 0 ms
 == run B
-last 4000 cycles (8.1 s): deadline met 3994, missed 6, samples skipped 43
-  wake-up delay  p50    200 us  p99   3086 us  max   3086 us
-  sample->servo  p50    220 us  p99   3143 us  max   3143 us
-  compute max 565 us (budget 300 us); all-time cycles 53403, misses 112
-  sensor (imu-sim) lateness, last 2 s: max 1446 us, 396 samples over 1 ms
-  servo side (servo-sim's own count): late commands 18, watchdog trips 0
+last 4000 cycles (8.0 s): deadline met 4000, missed 0, samples skipped 0
+  wake-up delay  p50    420 us  p99    620 us  max   1628 us
+  sample->servo  p50    440 us  p99    660 us  max   1742 us
+  compute max 362 us (budget 300 us); all-time cycles 60863, misses 72
+  sensor (imu-sim) lateness, last 2 s: max 975 us, 0 samples over 1 ms
+  servo side (servo-sim's own count): late commands 10, watchdog trips 0
 clip synth-pd-strong | actuator hobby | cancelling
-tremor removed 79% since reset (last 4 s: 75%, rms 5.81 deg -> 1.46 deg)
-spills: plain 230, steady 3 in 0.5 min
-loop: predictor src 2 reason 0, horizon 29.8 ms, tremor 4.7 Hz, prio 100
-cycles 53410, missed 112, watchdog trips 0, late commands 18
+tremor removed 86% since reset (last 4 s: 87%, rms 5.96 deg -> 0.75 deg)
+spills: plain 231, steady 1 in 0.5 min
+loop: predictor src 2 reason 0, horizon 21.7 ms, tremor 4.8 Hz, prio 100
+cycles 60866, missed 72, watchdog trips 0, late commands 10
 settings: mode auto, ai normal, delay 0 ms
 == run C
-last 4000 cycles (8.2 s): deadline met 3990, missed 10, samples skipped 82
-  wake-up delay  p50    180 us  p99   1180 us  max   6772 us
-  sample->servo  p50    200 us  p99   7030 us  max   7030 us
-  compute max 5489 us (budget 300 us); all-time cycles 68378, misses 204
-  sensor (imu-sim) lateness, last 2 s: max 1487 us, 46 samples over 1 ms
-  servo side (servo-sim's own count): late commands 52, watchdog trips 0
+last 4000 cycles (8.3 s): deadline met 3957, missed 43, samples skipped 154
+  wake-up delay  p50    380 us  p99   1900 us  max   6823 us
+  sample->servo  p50    420 us  p99   6885 us  max   6885 us
+  compute max 4060 us (budget 300 us); all-time cycles 73842, misses 2618
+  sensor (imu-sim) lateness, last 2 s: max 1427 us, 8 samples over 1 ms
+  servo side (servo-sim's own count): late commands 290, watchdog trips 3
 clip synth-pd-strong | actuator hobby | cancelling
-tremor removed 88% since reset (last 4 s: 74%, rms 5.71 deg -> 1.46 deg)
-spills: plain 240, steady 2 in 0.5 min
-loop: predictor src 1 reason 8, horizon 23.7 ms, tremor 4.9 Hz, prio 100
-cycles 68389, missed 208, watchdog trips 0, late commands 53
+tremor removed 66% since reset (last 4 s: 65%, rms 5.79 deg -> 2.04 deg)
+spills: plain 194, steady 13 in 0.4 min
+loop: predictor src 2 reason 0, horizon 35.8 ms, tremor 4.4 Hz, prio 100
+cycles 73849, missed 2618, watchdog trips 3, late commands 290
 settings: mode auto, ai hog, delay 0 ms
 == run D
-last 4000 cycles (18.2 s): deadline met 3987, missed 13, samples skipped 5089
-  wake-up delay  p50    180 us  p99   6772 us  max   6772 us
-  sample->servo  p50    200 us  p99   7030 us  max   7030 us
-  compute max 5489 us (budget 300 us); all-time cycles 68445, misses 5214
-  sensor (imu-sim) lateness, last 2 s: max 698 us, 0 samples over 1 ms
-  servo side (servo-sim's own count): late commands 78, watchdog trips 1
+last 4000 cycles (18.3 s): deadline met 3957, missed 43, samples skipped 5153
+  wake-up delay  p50    380 us  p99   1900 us  max   6823 us
+  sample->servo  p50    420 us  p99   6885 us  max   6885 us
+  compute max 4060 us (budget 300 us); all-time cycles 73909, misses 7617
+  sensor (imu-sim) lateness, last 2 s: max 1518 us, 2 samples over 1 ms
+  servo side (servo-sim's own count): late commands 315, watchdog trips 4
 clip synth-pd-strong | actuator hobby | cancelling
-tremor removed -0% since reset (last 4 s: -1%, rms 5.45 deg -> 5.49 deg)
-spills: plain 71, steady 73 in 0.2 min
-loop: predictor src 1 reason 8, horizon 29.7 ms, tremor 4.9 Hz, prio 30
-cycles 68451, missed 5214, watchdog trips 1, late commands 78
+tremor removed 0% since reset (last 4 s: 1%, rms 5.38 deg -> 5.35 deg)
+spills: plain 82, steady 79 in 0.2 min
+loop: predictor src 2 reason 0, horizon 21.8 ms, tremor 4.4 Hz, prio 30
+cycles 73917, missed 7617, watchdog trips 4, late commands 315
 settings: mode auto, ai normal, delay 0 ms

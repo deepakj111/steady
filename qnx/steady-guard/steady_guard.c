@@ -30,6 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/dispatch.h>
@@ -103,6 +104,17 @@ static pid_t launch(child_t *c)
         /* the child's priority is set here, by the guard, before exec */
         steady_set_prio(atoi(c->prio_arg), c->as_ai_user ? SCHED_RR : SCHED_FIFO);
         if (c->as_ai_user) {
+            /* firm limits first, so a hostile AI cannot exhaust the system
+             * (threads at 63, memory, processes) and break our next fork */
+            static const struct { int r; rlim_t v; } lim[] = {
+                { RLIMIT_AS, 64u << 20 }, { RLIMIT_NTHR, 4 }, { RLIMIT_NPROC, 4 },
+                { RLIMIT_NOFILE, 32 }, { RLIMIT_CORE, 0 },
+            };
+            for (unsigned i = 0; i < sizeof lim / sizeof lim[0]; i++) {
+                struct rlimit rl = { lim[i].v, lim[i].v };
+                if (setrlimit(lim[i].r, &rl) != 0)
+                    dprintf(2, "steady-guard: rlimit %d for %s: %s\n", lim[i].r, c->name, strerror(errno));
+            }
             gid_t g = STEADY_AI_GID;
             if (setgroups(1, &g) != 0 || setgid(STEADY_AI_GID) != 0 || setuid(STEADY_AI_UID) != 0) {
                 dprintf(2, "steady-guard: cannot drop to uid %d for %s: %s\n",
@@ -209,7 +221,9 @@ int main(int argc, char **argv)
         else if (opt == 'n') g_launch = 0;
         else { fprintf(stderr, "usage: steady-guard [-b bindir] [-n (supervise only)]\n"); return 2; }
     }
-    steady_keep_off_cpu(steady_loop_cpu());   /* the loop owns its core (steady-ctl pins itself there) */
+    int err = steady_keep_off_cpu(steady_loop_cpu(), STEADY_CPU_SLOT_GUARD);   /* the loop owns its core */
+    if (err)
+        fprintf(stderr, "steady-guard: cpu: %s\n", strerror(err));
     static char ctl_path[256], ai_path[256];
     snprintf(ctl_path, sizeof ctl_path, "%s/steady-ctl", bindir);
     snprintf(ai_path, sizeof ai_path, "%s/steady-ai", bindir);
@@ -233,17 +247,18 @@ int main(int argc, char **argv)
         perror("steady-guard: name_attach");
         return 1;
     }
-    /* our own 100 ms tick, for reaping and delayed restarts */
+    /* our own 10 ms tick, for reaping and delayed restarts: a process the
+     * kernel has reported dead is reaped and restarted within one tick */
     int self = ConnectAttach(0, 0, att->chid, _NTO_SIDE_CHANNEL, 0);
     struct sigevent tev;
     SIGEV_PULSE_INIT(&tev, self, STEADY_PRIO_GUARD, STEADY_PULSE_TIMER, 0);
     timer_t tid;
     struct itimerspec its;
     memset(&its, 0, sizeof its);
-    its.it_value.tv_nsec = its.it_interval.tv_nsec = 100000000;
+    its.it_value.tv_nsec = its.it_interval.tv_nsec = 10000000;
     if (self < 0 || timer_create(CLOCK_MONOTONIC, &tev, &tid) != 0 || timer_settime(tid, 0, &its, NULL) != 0)
         perror("steady-guard: timer (continuing)");
-    int err = steady_set_prio(STEADY_PRIO_GUARD, SCHED_FIFO);
+    err = steady_set_prio(STEADY_PRIO_GUARD, SCHED_FIFO);
     if (err)
         fprintf(stderr, "steady-guard: priority: %s\n", strerror(err));
 
@@ -282,6 +297,7 @@ int main(int argc, char **argv)
                         g_peer[i].scoid = -1;
                     }
                 ConnectDetach(scoid);   /* release the server connection */
+                housekeeping();         /* reap and restart now if it is already gone */
             } else if (msg.pulse.code == STEADY_PULSE_TIMER) {
                 housekeeping();
             }

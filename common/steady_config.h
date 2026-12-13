@@ -32,10 +32,10 @@
 /* ---- Safety limits ---- */
 #define STEADY_SERVO_LIMIT_DEG    30.0f      /* mechanical range of the actuator */
 #define STEADY_CMD_LIMIT_DEG      15.0f      /* steady-ctl never commands beyond this: the largest
-                                                * tremor in the evaluation data peaks at 13.9 deg
-                                                * (PADS 060_Relaxed); no result changes at 15 */
+                                                * tremor in the evaluation data peaks at 13.9 deg;
+                                                * no result changes at 15 (docs/hazards.md, row 1) */
 #define STEADY_CMD_RATE_DPS       600.0f     /* steady-ctl slew limit */
-#define STEADY_SAFE_RATE_DPS      60.0f      /* ramp to centre on a sensor fault */
+#define STEADY_SAFE_RATE_DPS      60.0f      /* ramp to level whenever cancelling stops */
 #define STEADY_WATCHDOG_SAMPLES   25         /* 50 ms without a command => centre */
 #define STEADY_MAX_GYRO_DPS       2000.0f    /* sensor full scale; beyond is a fault */
 
@@ -47,11 +47,15 @@
 #define STEADY_AI_MAX_AGE_SAMPLES 12         /* prediction older than 24 ms is stale */
 #define STEADY_AI_MAX_PRED_DEG    20.0f      /* larger predicted tremor is "wild" */
 #define STEADY_AI_FROZEN_UPDATES  8          /* identical outputs this many times => frozen */
+#define STEADY_AI_DISAGREE        3.0        /* AI-WFLC disagreement, in units of the WFLC's own
+                                                * power, that rules the AI out (a turned AI: 4) */
+#define STEADY_AI_DISAGREE_HOLD   128        /* ...for at least this many cycles (256 ms): by then
+                                                * the referee has scored it and keeps it out */
 
 /* ---- Priorities (SCHED_FIFO unless noted) ----
  * QNX lets any process use priorities 1..63; 64 and above need the
  * PROCMGR_AID_PRIORITY ability, which steady-ai denies itself. So the whole
- * safety chain sits ABOVE 63: even an AI that raises itself to 63 and spins
+ * control chain sits ABOVE 63: even an AI that raises itself to 63 and spins
  * on every CPU cannot delay the sensor, the loop, the servo or the guard. */
 #define STEADY_PRIO_UNPRIV_MAX    63         /* procnto default (-P) */
 #define STEADY_PRIO_IMU           101

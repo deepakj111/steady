@@ -3,7 +3,7 @@
 #   sh /data/steady/run-demo.sh
 # Start order follows the data flow: sensor (priority 101), servo (99), then
 # the supervisor (70), which starts steady-ctl (root, 100, pinned to the last
-# CPU) and steady-ai (its own uid 1101, no login, priority 20). The safety
+# CPU) and steady-ai (its own uid 1101, no login, priority 20). The control
 # chain sits above 63, the most an unprivileged process can ask for.
 # Telemetry last. Logs: /data/steady/log/.
 # SPDX-License-Identifier: Apache-2.0

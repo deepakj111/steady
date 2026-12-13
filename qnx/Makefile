@@ -4,7 +4,8 @@
 #   make -C qnx ARCH=aarch64le      # e.g. Raspberry Pi 4 / 5
 #
 # Output: build/qnx-$(ARCH)/bin/{imu-sim,servo-sim,steady-ctl,steady-ai,
-#                                steady-guard,steady-tap,steady-cmd,steady-hog}
+#                                steady-guard,steady-tap,steady-cmd,steady-hog,
+#                                wake (the codelab's client, also used by the tests)}
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -29,7 +30,7 @@ CORE_SRC := $(addprefix $(ROOT)/core/,filters.c frontend.c wflc.c ai_model.c tru
 CORE_OBJ := $(patsubst $(ROOT)/core/%.c,$(OUT)/core/%.o,$(CORE_SRC))
 LIB_OBJ  := $(OUT)/lib/steady_qnx.o
 
-PROGS := imu-sim servo-sim steady-ctl steady-ai steady-guard steady-tap steady-cmd steady-hog
+PROGS := imu-sim servo-sim steady-ctl steady-ai steady-guard steady-tap steady-cmd steady-hog wake
 all: $(addprefix $(BIN)/,$(PROGS))
 	@echo "built for QNX 8.0 $(ARCH): $(BIN)"
 
@@ -49,6 +50,7 @@ $(BIN)/steady-guard: steady-guard/steady_guard.c
 $(BIN)/steady-cmd:   steady-cmd/steady_cmd.c
 $(BIN)/steady-hog:   steady-hog/steady_hog.c
 $(BIN)/steady-tap:   steady-tap/steady_tap.c
+$(BIN)/wake:         $(ROOT)/codelab/wake.c
 $(BIN)/steady-tap:   LDLIBS += -lsocket
 
 $(BIN)/%: $(LIB_OBJ) $(CORE_OBJ)

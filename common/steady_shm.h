@@ -54,7 +54,8 @@ enum steady_reason {
     STEADY_WHY_FORCED,      /* operator forced a predictor */
     STEADY_WHY_CANCEL_OFF,  /* operator switched cancelling off */
     STEADY_WHY_INTERNAL,    /* NaN inside the loop: safe state */
-    STEADY_WHY_NO_TREMOR    /* do-no-harm gate: acting would not beat doing nothing */
+    STEADY_WHY_NO_TREMOR,   /* do-no-harm gate: acting would not beat doing nothing */
+    STEADY_WHY_AI_DISAGREES /* AI far from a WFLC with a good record, this cycle */
 };
 
 enum steady_mode {          /* operator choice of predictor */
@@ -72,7 +73,8 @@ enum steady_ai_fault {      /* fault injection in steady-ai, for the demo */
     STEADY_AI_FAULT_FROZEN = 2,
     STEADY_AI_FAULT_LATE = 3,
     STEADY_AI_FAULT_NAN = 4,
-    STEADY_AI_FAULT_HOG = 5
+    STEADY_AI_FAULT_HOG = 5,
+    STEADY_AI_FAULT_INVERT = 6   /* in range, fresh, plausible, and the wrong way */
 };
 
 enum steady_event_code {

@@ -68,14 +68,16 @@ static steady_cmd_t *g_cmd;
 static uint64_t g_k;
 static uint32_t g_deliver_fail;
 static timer_t g_tid;
-/* The 2 ms grid. The timer is armed at g_t0, but timers fire on the OS tick
- * (1 ms here) and, in a VM, the tick's phase can step by a whole tick now and
- * then. So the grid follows the timer's earliest firing over the last 0.5-1 s
- * (the way a driver locks onto an IMU's own clock): sample k is due at
+/* The 2 ms grid. The timer is armed at g_t0 + k*T, but timers fire on the OS
+ * tick (1 ms here), never before the instant they were armed for, and in a VM
+ * the tick's phase can step now and then. So the grid follows the timer's
+ * earliest firing over the last 0.5-1 s (the way a driver locks onto an IMU's
+ * own clock), kept within [0, one tick]: sample k is due at
  * g_t0 + phase + k*T, and anything later than that is imu-sim's lateness. */
 #define PHASE_BLOCK 256       /* samples per block; phase = min of two blocks */
 static int64_t g_t0;
 static int64_t g_phase;
+static int64_t g_tick_ns;     /* the OS tick: the most the phase can be */
 static int64_t g_blk_min[2] = { INT64_MAX, INT64_MAX };
 static unsigned g_blk, g_blk_n;
 
@@ -138,19 +140,22 @@ static void forget_ocb(void *ocb)
 static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handle)
 {
     (void)ctp; (void)code; (void)flags; (void)handle;
-    /* The sample index comes from the clock, not from counting pulses: the
-     * newest sample due by now. A pulse for a sample already made is ignored;
-     * samples whose time passed while we were not running are skipped, and
-     * the loop counts every skipped sample as a miss. So lateness here is
-     * always under one period, and anything worse is a miss downstream. */
+    /* The sample index comes from the clock, not from counting pulses. This
+     * firing makes the next sample we owe (g_k), late or not, unless a whole
+     * period has passed since it was due: then the samples whose time passed
+     * while we were not running are skipped (the loop counts each as a miss)
+     * and we make the newest one due. A firing up to T/4 before g_k is due
+     * still counts as g_k (the tick's phase can move); anything earlier is a
+     * second pulse for a sample already made, and is ignored. So lateness
+     * here is always under one period, and anything worse is a miss. */
     const int64_t T = STEADY_PERIOD_NS;
     const int64_t now = steady_now_ns();
-    const int64_t rel = now - g_t0 - g_phase + T / 4;   /* tolerate firing up to T/4 early */
-    if (rel < 0)
+    const int64_t due_next = g_t0 + g_phase + (int64_t)g_k * T;
+    if (now < due_next - T / 4)
         return 0;
-    const uint64_t k = (uint64_t)(rel / T);
-    if (k < g_k)
-        return 0;
+    uint64_t k = g_k;
+    if (now - due_next >= T)
+        k += (uint64_t)((now - due_next) / T);
     const int64_t off = now - g_t0 - (int64_t)k * T;    /* this firing, from the nominal grid */
     if (off < g_blk_min[g_blk])
         g_blk_min[g_blk] = off;
@@ -159,7 +164,8 @@ static int on_tick(message_context_t *ctp, int code, unsigned flags, void *handl
         g_blk_min[g_blk] = INT64_MAX;
         g_blk_n = 0;
     }
-    g_phase = g_blk_min[0] < g_blk_min[1] ? g_blk_min[0] : g_blk_min[1];
+    int64_t ph = g_blk_min[0] < g_blk_min[1] ? g_blk_min[0] : g_blk_min[1];
+    g_phase = ph < 0 ? 0 : ph > g_tick_ns ? g_tick_ns : ph;
     const int64_t t = g_t0 + g_phase + (int64_t)k * T;   /* when it was due */
     const int64_t late = now - t;
 
@@ -366,6 +372,9 @@ int main(int argc, char **argv)
         fprintf(stderr, "imu-sim: priority %d: %s\n", STEADY_PRIO_IMU, strerror(err));
     fprintf(stderr, "imu-sim: %d clip(s), tick %u ns, period %lld ns, /dev/imu0 ready\n",
             g_nclips, steady_tick_ns(), (long long)STEADY_PERIOD_NS);
+    g_tick_ns = steady_tick_ns();
+    if (g_tick_ns <= 0 || g_tick_ns > STEADY_PERIOD_NS / 2)
+        g_tick_ns = STEADY_PERIOD_NS / 2;
     g_t0 = steady_now_ns() + 10 * STEADY_PERIOD_NS;   /* absolute: the grid's origin */
     its.it_value.tv_sec = (time_t)(g_t0 / 1000000000LL);
     its.it_value.tv_nsec = (long)(g_t0 % 1000000000LL);

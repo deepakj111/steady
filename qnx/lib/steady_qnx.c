@@ -184,15 +184,19 @@ int steady_pin_to_cpu(int cpu)
     return EOK;
 }
 
-int steady_keep_off_cpu(int cpu)
+int steady_keep_off_cpu(int cpu, int slot)
 {
     const int n = _syspage_ptr->num_cpu;
-    if (n <= 1 || n > 32 || cpu < 0 || cpu >= n)
+    if (n <= 1 || n > 32 || cpu < 0 || cpu >= n || slot < 0)
         return EOK;   /* one CPU: nothing to keep off */
-    const unsigned all = n == 32 ? ~0u : (1u << n) - 1u;
-    if (ThreadCtl(_NTO_TCTL_RUNMASK, (void *)(uintptr_t)(all & ~(1u << cpu))) == -1)
-        return errno;
-    return EOK;
+    /* QNX 8.0 takes a runmask only if it is one CPU, every CPU, or a
+     * scheduling cluster defined at boot. "Every CPU but the loop's" is none
+     * of these on a default image (ThreadCtl fails with EINVAL), so each
+     * helper gets one CPU of its own instead: never the loop's. */
+    int target = slot % (n - 1);
+    if (target >= cpu)
+        target++;
+    return steady_pin_to_cpu(target);
 }
 
 int steady_open_wait(const char *path, int flags, int timeout_ms)

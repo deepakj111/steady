@@ -69,7 +69,8 @@ typedef struct {
     double last_offer_t;
     uint64_t j;                         /* decimated steps seen */
     double ref_prev[STEADY_AXES], ref_t_prev;
-    uint64_t last_update_j;
+    uint64_t last_update_j;      /* last referee step that updated err_wflc */
+    uint64_t last_ai_update_j;   /* ... and err_ai: each average steps by its own gap */
     double err_ai, err_wflc, ref_pow;
     double ai_first_t, ai_last_t, wflc_first_t, wflc_last_t;
     uint32_t n_ai, n_wflc;              /* offers scored since the record (re)started */
@@ -94,6 +95,9 @@ int steady_trust_prefers_ai(steady_trust_t *t, int *why);
 
 /* Do-no-harm gate for the predictor that leads (err = its recent error).
  * Returns 1 if cancelling is expected to beat doing nothing. */
+/* The WFLC has earned a good record (warm, and good enough to act on alone):
+ * a fit witness for the same-cycle check on the AI. */
+int steady_trust_wflc_good(const steady_trust_t *t);
 int steady_trust_gate(steady_trust_t *t, double err);
 
 #endif

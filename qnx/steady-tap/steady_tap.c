@@ -108,7 +108,9 @@ static void save_fault(const char *why)
     for (uint64_t i = from; i < wi; i++)
         if (get_cycle(i, &r))
             csv_row(f, &r);
-    fclose(f);
+    int bad = ferror(f);
+    if (fclose(f) != 0 || bad)
+        return;   /* disk full or failing: no "saved" event for a capture that is not there */
     char t[48];
     snprintf(t, sizeof t, "fault capture: %.30s", strrchr(path, '/') + 1);
     steady_event_post(g_ev, STEADY_ROLE_TAP, STEADY_EV_FAULT_SAVED, n - 1, 0, steady_now_ns(), 0, t);
@@ -189,7 +191,9 @@ int main(int argc, char **argv)
     }
     if (one_shot)
         return summary();
-    steady_keep_off_cpu(steady_loop_cpu());   /* the loop owns its core */
+    int err = steady_keep_off_cpu(steady_loop_cpu(), STEADY_CPU_SLOT_TAP);   /* the loop owns its core */
+    if (err)
+        fprintf(stderr, "steady-tap: cpu: %s\n", strerror(err));
 
     signal(SIGPIPE, SIG_IGN);
     steady_set_prio(STEADY_PRIO_TAP, SCHED_RR);

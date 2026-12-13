@@ -33,7 +33,7 @@
 #define MAX_CLIENTS 8
 
 static const char *mode_names[] = { "auto", "none", "wflc", "ai", "nopred", "oracle" };
-static const char *fault_names[] = { "normal", "wild", "frozen", "late", "nan", "hog" };
+static const char *fault_names[] = { "normal", "wild", "frozen", "late", "nan", "hog", "invert" };
 
 static int lookup(const char *s, const char **names, int n)
 {
@@ -235,7 +235,7 @@ static void handle_cmd(live_t *L, char *line)
         steady_sim_kill_ai(s, 150);
         post(L, STEADY_ROLE_GUARD, STEADY_EV_PROC_DIED, STEADY_ROLE_AI, 0, "steady-ai died (simulated)");
         return;
-    } else if (!strcmp(a, "ai") && (v = lookup(b, fault_names, 6)) >= 0) {
+    } else if (!strcmp(a, "ai") && (v = lookup(b, fault_names, 7)) >= 0) {
         s->ai_fault = v;
         snprintf(msg, sizeof msg, "AI fault mode %s", b);
     } else if (!strcmp(a, "reset")) {
@@ -397,7 +397,7 @@ static void usage(void)
     fprintf(stderr,
             "usage: steady-hostsim --clip FILE [--mode auto|none|wflc|ai|nopred|oracle]\n"
             "         [--profile hobby|digital] [--seconds N] [--delay-ms D] [--seed S]\n"
-            "         [--ai-fault normal|wild|frozen|late|nan] [--kill-ai-every S] [--no-ai] [--json]\n"
+            "         [--ai-fault normal|wild|frozen|late|nan|invert] [--kill-ai-every S] [--no-ai] [--json]\n"
             "       steady-hostsim --clip FILE --sweep\n"
             "       steady-hostsim --clip FILE --dump-ai OUT.csv\n"
             "       steady-hostsim --serve [PORT] --clips DIR\n");
@@ -418,7 +418,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--delay-ms") && v) { o.delay_ms = atoi(v); i++; }
         else if (!strcmp(a, "--seed") && v) { o.seed = strtoull(v, NULL, 10); i++; }
         else if (!strcmp(a, "--noise") && v) { o.noise = (float)atof(v); i++; }
-        else if (!strcmp(a, "--ai-fault") && v) { o.fault = lookup(v, fault_names, 6); i++; }
+        else if (!strcmp(a, "--ai-fault") && v) { o.fault = lookup(v, fault_names, 7); i++; }
         else if (!strcmp(a, "--kill-ai-every") && v) { o.kill_every_s = atoi(v); i++; }
         else if (!strcmp(a, "--json")) o.json = 1;
         else if (!strcmp(a, "--no-ai")) o.no_ai = 1;

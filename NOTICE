@@ -13,11 +13,12 @@ download yourself (host/data/download_pads.py). It is NOT redistributed here:
   International Public License, https://creativecommons.org/licenses/by-nc-sa/4.0/
 
   How it was used: only for non-commercial evaluation of this research
-  prototype. The results in the README come from the first 60 subject IDs
-  (host/data/download_pads.py --subjects 60): 240 wrist recordings, 68 of
-  them with at least 0.3 degrees of tremor. No PADS data, converted clip,
-  per-recording results file or PADS-trained model is in this repository;
-  the README quotes summary statistics and a few individual results.
+  prototype. The results in the README and docs/evaluation.md come from the
+  first 60 subject IDs (host/data/download_pads.py --subjects 60): 240 wrist
+  recordings, 68 of them with at least 0.3 degrees rms of motion in the
+  3-12 Hz tremor band. No PADS data, converted clip, per-recording results
+  file or PADS-trained model is in this repository; the documents quote
+  summary statistics and a few anonymised individual results.
 
   Original publication: Varghese, J., Brenner, A., Fujarski, M., van Alen, C.M.,
   Plagwitz, L., & Warnecke, T. (2024). Machine Learning in the Parkinson's

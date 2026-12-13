@@ -74,9 +74,14 @@ int steady_open_wait(const char *path, int flags, int timeout_ms);
  * demo then puts a runaway thread on that same core. */
 int steady_loop_cpu(void);
 int steady_pin_to_cpu(int cpu);
-/* Run the calling thread on every CPU except this one (the loop's): the AI,
- * the supervisor and telemetry keep off the loop's core. */
-int steady_keep_off_cpu(int cpu);
+/* Keep the calling thread off this CPU (the loop's) by pinning it to one of
+ * the others, chosen by slot, so the helpers spread out: on four CPUs the AI
+ * gets CPU 0, the supervisor 1 and telemetry 2. (QNX 8.0 refuses a runmask of
+ * "all but one" unless the image defines that cluster.) Returns errno. */
+#define STEADY_CPU_SLOT_AI    0
+#define STEADY_CPU_SLOT_GUARD 1
+#define STEADY_CPU_SLOT_TAP   2
+int steady_keep_off_cpu(int cpu, int slot);
 
 /* Connect to steady-guard and say hello; returns the coid or -1. */
 int steady_guard_hello(int role);

@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include "../common/steady_shm.h"
 
-#define STEADY_HIST_BINS 60       /* 20 us bins: 0 .. 1.2 ms, last bin = overflow */
+#define STEADY_HIST_BINS 100      /* 20 us bins: 0 .. 2 ms (the deadline), last bin = overflow */
 #define STEADY_HIST_BIN_NS 20000u
 
 typedef struct {

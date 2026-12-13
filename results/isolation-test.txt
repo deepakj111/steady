@@ -1,6 +1,5 @@
-crw-------  1 root root 0,   1 2026-12-12 14:03 /dev/servo0
-nrw-rw-r--  3 root 1101 168 2026-12-12 14:03 /dev/shmem/steady_pred
-steady-ai: runmask: Invalid argument
+crw-------  1 root root 0,   1 2026-12-13 11:44 /dev/servo0
+nrw-rw-r--  3 root 1101 168 2026-12-13 11:44 /dev/shmem/steady_pred
 steady-ai (uid 1101): open(/dev/servo0) refused: Permission denied
 steady-ai (uid 1101): resize of /steady_pred refused: Invalid argument
 steady-ai (uid 1101): raise to priority 64 refused: Operation not permitted (loop runs at 100)
@@ -8,11 +7,15 @@ steady-ai (uid 1101): write access to /steady_cmd refused: Permission denied
 PASS  steady-ai cannot open the servo, resize its slot, outrank the loop or change settings
 PASS  uid 1101 cannot change settings (steady-cmd exit 1)
      pid name                                uid        gid       euid       egid       suid       sgid grouplist                               
- 1667099 data/steady/bin/steady-ai          1101       1101       1101       1101       1101       1101 1101
-PASS  running steady-ai (pid 1667099) has uid 1101
+ 6152219 data/steady/bin/steady-ai          1101       1101       1101       1101       1101       1101 1101
+PASS  running steady-ai (pid 6152219) has uid 1101
 PASS  imu-sim runs at priority 101, above any unprivileged process
 PASS  steady-ctl runs at priority 100, above any unprivileged process
 PASS  servo-sim runs at priority 100, above any unprivileged process
 PASS  steady-guard runs at priority 70, above any unprivileged process
-PASS  steady-ai runs at priority 20, below the safety chain
-8 passed, 0 failed
+PASS  steady-ai runs at priority 20, below the control chain
+PASS  uid 1101 asking for pulses at 80 runs at 63: lifted by the pulse, capped at 63
+PASS  steady-ai runs on CPUs 0x00000001, never the loop's (0x00000008)
+PASS  steady-guard runs on CPUs 0x00000002, never the loop's (0x00000008)
+PASS  steady-tap runs on CPUs 0x00000004, never the loop's (0x00000008)
+12 passed, 0 failed

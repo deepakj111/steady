@@ -74,6 +74,8 @@ typedef struct {
     float last_ai[STEADY_AXES][STEADY_AI_NH];
     uint32_t last_ai_updates;
     int frozen_count;
+    double dis, wflc_pow;   /* the same-cycle witness: AI-WFLC disagreement, WFLC swing */
+    int dis_hold;           /* cycles the AI stays out after disagreeing */
     float last_cmd[STEADY_AXES];
     float delay_ring[STEADY_MAX_EXTRA_DELAY_SAMPLES + 1][STEADY_AXES];
     int delay_pos;

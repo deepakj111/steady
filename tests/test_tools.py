@@ -71,6 +71,17 @@ def test_bridge_allow_list():
         assert cmd.startswith(("/data/steady/bin/", "p=$(/data/steady/bin/steady-cmd pid ", "nohup /data/steady/bin/"))
 
 
+def test_bridge_relays_only_clean_telemetry():
+    import bridge
+
+    assert bridge.clean_telemetry(b"not json") is None
+    assert bridge.clean_telemetry(b"{broken") is None
+    assert bridge.clean_telemetry(b"[1, 2]") is None   # an object, or nothing
+    assert bridge.clean_telemetry(b"{" + b" " * 20000 + b"}") is None
+    out = json.loads(bridge.clean_telemetry(b'{"type": "telemetry", "src": "' + b"x" * 1000 + b'", "hist": [1, 2]}'))
+    assert out["type"] == "telemetry" and len(out["src"]) == 256 and out["hist"] == [1, 2]
+
+
 @pytest.mark.skipif(not SIM.exists(), reason="build the host tools first: make host")
 @pytest.mark.parametrize("profile", ["hobby", "digital"])
 def test_closed_loop_regression(profile):

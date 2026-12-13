@@ -94,9 +94,12 @@ void steady_trust_step(steady_trust_t *t, uint64_t dec_k, const double dec[STEAD
     if (nw) {   /* one averaging step per referee step, scaled by the time since the last */
         double beta = 1.0 - pow(1.0 - BETA, (double)(t->j - t->last_update_j));
         t->err_wflc = t->n_wflc == nw ? ew / nw : t->err_wflc + beta * (ew / nw - t->err_wflc);
-        if (na)
-            t->err_ai = t->n_ai == na ? ea / na : t->err_ai + beta * (ea / na - t->err_ai);
         t->last_update_j = t->j;
+    }
+    if (na) {   /* the AI's offers can pause: its average steps by its own gap */
+        double beta = 1.0 - pow(1.0 - BETA, (double)(t->j - t->last_ai_update_j));
+        t->err_ai = t->n_ai == na ? ea / na : t->err_ai + beta * (ea / na - t->err_ai);
+        t->last_ai_update_j = t->j;
     }
     for (int a = 0; a < STEADY_AXES; a++)
         t->ref_prev[a] = ref[a];
@@ -106,6 +109,12 @@ void steady_trust_step(steady_trust_t *t, uint64_t dec_k, const double dec[STEAD
 static int warm(uint32_t n, double first, double last)
 {
     return n >= MIN_SCORED && last - first >= STEADY_TRUST_WARM_SAMPLES;
+}
+
+int steady_trust_wflc_good(const steady_trust_t *t)
+{
+    return warm(t->n_wflc, t->wflc_first_t, t->wflc_last_t) && t->ref_pow >= STEADY_GATE_START_POW &&
+           t->err_wflc < STEADY_GATE_OPEN * t->ref_pow;
 }
 
 int steady_trust_gate(steady_trust_t *t, double err)

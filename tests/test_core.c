@@ -396,6 +396,67 @@ static void horizon_attack(int profile, float lie_upto_ms, int *ai_led, double *
     steady_clip_free(&clip);
 }
 
+/* An AI that is perfect, earns the lead, then turns against the tremor at
+ * every horizon: how long does it keep the servo, and how much worse than
+ * no cancelling does it make the bowl in the 0.4 s after it turns? */
+static void turncoat(int profile, int *led_ms, double *worst_ratio)
+{
+    steady_clip_t clip;
+    make_wandering_clip(&clip, 20000);
+    static steady_sim_t s;
+    steady_sim_init(&s, &clip, profile, 3, 0.5f);
+    s.ai_enabled = 0;
+    steady_ai_view_t v;
+    memset(&v, 0, sizeof v);
+    v.n_h = STEADY_AI_NH;
+    for (int i = 0; i < STEADY_AI_NH; i++)
+        v.h_ms[i] = 5.0f + 5.0f * i;
+    const int TURN = 6000;
+    int last_ai = -1;
+    double e_t = 0.0, e_r = 0.0;
+    for (int i = 0; i < TURN + 1000; i++) {
+        uint64_t k = s.k;
+        if (k % 4 == 3) {
+            v.present = 1;
+            v.base_k = k;
+            v.updates++;
+            for (int a = 0; a < 2; a++)
+                for (int h = 0; h < STEADY_AI_NH; h++) {
+                    float truth = (float)steady_sim_oracle(&s, a, k + v.h_ms[h] / 2.0);
+                    v.pred_deg[a][h] = i < TURN ? truth : -truth;
+                }
+        }
+        steady_imu_model_sample(&s.imu, k, s.gyro, s.hand, s.tremor);
+        steady_ctl_step(&s.ctl, k, s.gyro, &v, &s.act, &s.set, &s.out);
+        steady_world_command(&s.world, k, s.out.cmd_deg);
+        steady_world_step(&s.world, k, s.hand, s.tremor);
+        s.k++;
+        if (i >= TURN && s.out.src == STEADY_SRC_AI)
+            last_ai = i - TURN;
+        if (i >= TURN && i < TURN + 200)
+            for (int a = 0; a < 2; a++) {
+                float r = s.tremor[a] + s.world.act.pos[a];
+                e_t += (double)s.tremor[a] * s.tremor[a];
+                e_r += (double)r * r;
+            }
+    }
+    *led_ms = 2 * (last_ai + 1);
+    *worst_ratio = e_t > 0 ? sqrt(e_r / e_t) : 0.0;
+    steady_clip_free(&clip);
+}
+
+static void test_turncoat(void)
+{
+    for (int p = 0; p < 2; p++) {
+        int ms;
+        double ratio;
+        turncoat(p, &ms, &ratio);
+        printf("  AI turns against the tremor (%s servo): it kept the servo %d ms; bowl motion in the next 0.4 s %.2fx an ordinary spoon's\n",
+               p ? "digital" : "hobby", ms, ratio);
+        CHECK(ms <= 60, "a turned AI loses the servo within 60 ms (%s: %d ms)", p ? "digital" : "hobby", ms);
+    }
+}
+
 static void test_horizon_attack(void)
 {
     int led;
@@ -434,6 +495,24 @@ static void test_safe_ramp(void)
     }
     CHECK(ok, "sensor fault: safe state, ramping at no more than %.0f deg/s", (double)STEADY_SAFE_RATE_DPS);
     CHECK(fabsf(out.cmd_deg[0]) < 1e-4f && fabsf(out.cmd_deg[1]) < 1e-4f, "bowl level after the ramp");
+
+    /* the same when cancelling stops for any other reason (here: switched off) */
+    steady_ctl_init(&c);
+    c.last_cmd[0] = 10.0f;
+    c.n = STEADY_CTL_WARMUP_SAMPLES + 1;
+    set.mode = STEADY_MODE_NONE;
+    float calm[2] = { 0.0f, 0.0f };
+    prev = 10.0f;
+    ok = 1;
+    for (int k = 0; k < 200; k++) {
+        steady_ctl_step(&c, (uint64_t)k, calm, NULL, &act, &set, &out);
+        float step = prev - out.cmd_deg[0];
+        if (out.src != STEADY_SRC_NONE || step < 0.0f || step > STEADY_SAFE_RATE_DPS * STEADY_DT_S + 1e-4f)
+            ok = 0;
+        prev = out.cmd_deg[0];
+    }
+    CHECK(ok, "cancelling off: same %.0f deg/s ramp to level", (double)STEADY_SAFE_RATE_DPS);
+    CHECK(fabsf(out.cmd_deg[0]) < 1e-4f, "bowl level after the ramp");
 }
 
 static void test_watchdog(void)
@@ -455,6 +534,24 @@ static void test_watchdog(void)
     }
     CHECK(exited && entered, "watchdog engages when commands stop");
     CHECK(fabsf(w.act.pos[0]) < 0.1f, "spoon centred");
+}
+
+/* On the target the loop's command for k+1 can reach servo-sim before it has
+ * stepped k: step k must still use the command computed for k. */
+static void test_command_order(void)
+{
+    steady_sim_world_t w;
+    steady_world_init(&w, STEADY_ACT_DIGITAL);   /* latches on even samples */
+    float hand[2] = { 0 }, trem[2] = { 0 }, a[2] = { 3.0f, 3.0f }, b[2] = { 7.0f, 7.0f };
+    steady_world_command(&w, 10, a);
+    steady_world_command(&w, 11, b);   /* early: meant for step 11 */
+    int fl = steady_world_step(&w, 10, hand, trem);
+    CHECK(fabsf(w.act.latched[0] - 3.0f) < 1e-6f && !(fl & STEADY_WORLD_LATE),
+          "an early command waits for its own step (latched %.1f)", (double)w.act.latched[0]);
+    steady_world_step(&w, 11, hand, trem);
+    steady_world_command(&w, 12, b);
+    steady_world_step(&w, 12, hand, trem);
+    CHECK(fabsf(w.act.latched[0] - 7.0f) < 1e-6f, "and is used at its step (latched %.1f)", (double)w.act.latched[0]);
 }
 
 static void test_shm_helpers_and_json(void)
@@ -529,6 +626,8 @@ int main(void)
     test_source_stability();
     test_horizon_attack();
     test_safe_ramp();
+    test_command_order();
+    test_turncoat();
     test_watchdog();
     test_shm_helpers_and_json();
     printf("%d passed, %d failed\n", g_pass, g_fail);

@@ -1,24 +1,24 @@
-kill test, 10 rounds, Sat Dec 12 13:30:25 UTC 2026
-calm baseline: 0 deadline misses in 10026 cycles
-round 1: kill steady-ai pid 23253020 -> new pid 24354844, loop ran 535 cycles, 0 missed: PASS
-round 1: kill steady-ctl pid 23367707 -> new pid 24469531, back within 50 ms, no trip: PASS
-round 2: kill steady-ai pid 24354844 -> new pid 24592412, loop ran 534 cycles, 0 missed: PASS
-round 2: kill steady-ctl pid 24469531 -> new pid 24707099, watchdog centred the spoon: PASS
-round 3: kill steady-ai pid 24592412 -> new pid 24829980, loop ran 537 cycles, 1 missed: PASS
-round 3: kill steady-ctl pid 24707099 -> new pid 24944667, watchdog centred the spoon: PASS
-round 4: kill steady-ai pid 24829980 -> new pid 25067548, loop ran 532 cycles, 1 missed: PASS
-round 4: kill steady-ctl pid 24944667 -> new pid 25182235, watchdog centred the spoon: PASS
-round 5: kill steady-ai pid 25067548 -> new pid 25305116, loop ran 536 cycles, 1 missed: PASS
-round 5: kill steady-ctl pid 25182235 -> new pid 25419803, back within 50 ms, no trip: PASS
-round 6: kill steady-ai pid 25305116 -> new pid 25542684, loop ran 538 cycles, 3 missed: PASS
-round 6: kill steady-ctl pid 25419803 -> new pid 25657371, watchdog centred the spoon: PASS
-round 7: kill steady-ai pid 25542684 -> new pid 25780252, loop ran 535 cycles, 0 missed: PASS
-round 7: kill steady-ctl pid 25657371 -> new pid 25894939, back within 50 ms, no trip: PASS
-round 8: kill steady-ai pid 25780252 -> new pid 26017820, loop ran 534 cycles, 1 missed: PASS
-round 8: kill steady-ctl pid 25894939 -> new pid 26132507, watchdog centred the spoon: PASS
-round 9: kill steady-ai pid 26017820 -> new pid 26255388, loop ran 535 cycles, 1 missed: PASS
-round 9: kill steady-ctl pid 26132507 -> new pid 26370075, watchdog centred the spoon: PASS
-round 10: kill steady-ai pid 26255388 -> new pid 26492956, loop ran 535 cycles, 0 missed: PASS
-round 10: kill steady-ctl pid 26370075 -> new pid 26607643, watchdog centred the spoon: PASS
-deadline misses in the second after each AI kill: 8 in 5351 cycles (calm baseline: 0 in 10026)
+kill test, 10 rounds, Sun Dec 13 11:48:33 UTC 2026
+calm baseline: 11 deadline misses in 10032 cycles
+round 1: kill steady-ai pid 7286811 -> new pid 8007707, loop ran 549 cycles, 2 missed: PASS
+round 1: kill steady-ctl pid 7282714 -> new pid 8118298, back within 50 ms, no trip: PASS
+round 2: kill steady-ai pid 8007707 -> new pid 8245275, loop ran 542 cycles, 1 missed: PASS
+round 2: kill steady-ctl pid 8118298 -> new pid 8355866, back within 50 ms, no trip: PASS
+round 3: kill steady-ai pid 8245275 -> new pid 8482843, loop ran 540 cycles, 3 missed: PASS
+round 3: kill steady-ctl pid 8355866 -> new pid 8593434, back within 50 ms, no trip: PASS
+round 4: kill steady-ai pid 8482843 -> new pid 8720411, loop ran 541 cycles, 0 missed: PASS
+round 4: kill steady-ctl pid 8593434 -> new pid 8831002, back within 50 ms, no trip: PASS
+round 5: kill steady-ai pid 8720411 -> new pid 8957979, loop ran 544 cycles, 1 missed: PASS
+round 5: kill steady-ctl pid 8831002 -> new pid 9068570, back within 50 ms, no trip: PASS
+round 6: kill steady-ai pid 8957979 -> new pid 9195547, loop ran 543 cycles, 1 missed: PASS
+round 6: kill steady-ctl pid 9068570 -> new pid 9306138, back within 50 ms, no trip: PASS
+round 7: kill steady-ai pid 9195547 -> new pid 9433115, loop ran 545 cycles, 2 missed: PASS
+round 7: kill steady-ctl pid 9306138 -> new pid 9543706, back within 50 ms, no trip: PASS
+round 8: kill steady-ai pid 9433115 -> new pid 9670683, loop ran 542 cycles, 1 missed: PASS
+round 8: kill steady-ctl pid 9543706 -> new pid 9781274, back within 50 ms, no trip: PASS
+round 9: kill steady-ai pid 9670683 -> new pid 9908251, loop ran 545 cycles, 0 missed: PASS
+round 9: kill steady-ctl pid 9781274 -> new pid 10018842, back within 50 ms, no trip: PASS
+round 10: kill steady-ai pid 9908251 -> new pid 10145819, loop ran 542 cycles, 0 missed: PASS
+round 10: kill steady-ctl pid 10018842 -> new pid 10256410, back within 50 ms, no trip: PASS
+deadline misses in the second after each AI kill: 11 in 5433 cycles (calm baseline: 11 in 10032)
 result: 20 passed, 0 failed

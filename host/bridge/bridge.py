@@ -40,7 +40,7 @@ REMOTE_DIR = "/data/steady"
 ENUMS = {
     "profile": ("hobby", "digital"),
     "mode": ("auto", "none", "wflc", "ai", "nopred"),
-    "ai": ("normal", "wild", "frozen", "late", "nan", "hog"),
+    "ai": ("normal", "wild", "frozen", "late", "nan", "hog", "invert"),
 }
 INTS = {"clip": (0, 31), "delay": (0, 50), "prio": (1, 100)}   # loop priority: lower it, never above 100
 NOARG = ("ai-kill", "ctl-kill", "reset", "hog", "isolation", "status")
@@ -86,6 +86,31 @@ def hostsim_command(action: str, arg: str) -> str | None:
         return f"{action} {arg}"
     return {"ai-kill": "ai kill", "reset": "reset"}.get(action)
 
+
+
+def _clean(v: object, depth: int = 0) -> object:
+    if v is None or isinstance(v, (bool, int, float)):
+        return v
+    if isinstance(v, str):
+        return v[:256]
+    if isinstance(v, list) and depth < 4:
+        return [_clean(x, depth + 1) for x in v[:1024]]
+    if isinstance(v, dict) and depth < 4:
+        return {str(k)[:64]: _clean(x, depth + 1) for k, x in list(v.items())[:256]}
+    return None
+
+
+def clean_telemetry(line: bytes) -> str | None:
+    """One telemetry line from the target, or None. Whoever holds the port is
+    not trusted: only a JSON object is relayed, re-serialised with bounded
+    sizes (the dashboard escapes every string it shows, too)."""
+    if not line.startswith(b"{") or len(line) >= 16384:
+        return None
+    try:
+        obj = json.loads(line.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    return json.dumps(_clean(obj)) if isinstance(obj, dict) else None
 
 class Hub:
     """Fan-out of telemetry lines to every connected browser."""
@@ -148,8 +173,9 @@ class Source(threading.Thread):
                     buf += chunk
                     while b"\n" in buf:
                         line, buf = buf.split(b"\n", 1)
-                        if line.startswith(b"{") and len(line) < 16384:
-                            self.hub.publish(line.decode("utf-8", "replace"))
+                        msg = clean_telemetry(line)
+                        if msg is not None:
+                            self.hub.publish(msg)
             except OSError:
                 pass
             self.sock = None
