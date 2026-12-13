@@ -16,7 +16,7 @@ Steady (blue) none; 93% of the tremor removed, every 2 ms cycle timed on QNX.*
 - **Built for:** QNX SDP 8.0, target **x86_64 QEMU image made with `mkqnximage`**,
   toolchain **`qcc -Vgcc_ntox86_64`** (also builds clean for `aarch64le`)
 - **Licence:** Apache-2.0 ([LICENSE](LICENSE)); data credits in [NOTICE](NOTICE)
-- **Video:** ⟨link⟩ · **Codelab:** [codelab/](codelab/) · **Every measured
+- **Video:** [youtube.com/watch?v=J3YoTYvtQ4k](https://www.youtube.com/watch?v=J3YoTYvtQ4k) (2:34) · **Codelab:** [codelab/](codelab/) · **Every measured
   number:** [results/target-facts.md](results/target-facts.md) · **Real-data
   evaluation:** [docs/evaluation.md](docs/evaluation.md) · **Hazards:**
   [docs/hazards.md](docs/hazards.md)
